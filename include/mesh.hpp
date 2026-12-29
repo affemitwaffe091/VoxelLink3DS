@@ -1,0 +1,50 @@
+#pragma once
+#include "world.hpp"
+#include <cstddef>
+#include <vector>
+namespace mc {
+struct MeshVertex { float x,y,z,r,g,b,a; };
+struct BlockStyle {
+    float r=1,g=1,b=1,a=1;
+    bool visible=true, occludes=true, merge=true;
+    // Texture alpha can require blending even if vertex opacity is one.
+    bool blended=false;
+};
+using BlockStyleResolver = BlockStyle (*)(BlockState,void*);
+BlockStyle placeholder_style(BlockState id,void* context=nullptr) noexcept;
+struct Mesh {
+    std::vector<MeshVertex> vertices;
+    // Opaque draw first; transparent vertices follow. Transparency depth
+    // sorting will be a later renderer optimization.
+    std::size_t opaque_vertices=0;
+    std::size_t faces=0,quads=0;
+    bool complete=true;
+};
+// 18^3 block states (23,328 bytes) including neighbor border. Captured
+// on owning thread, then independently read by worker; no World alias.
+struct MeshSnapshot {
+    SectionPos pos{};
+    std::vector<BlockState> states;
+    bool valid() const noexcept { return states.size()==18u*18u*18u && World::valid_position(pos); }
+};
+MeshSnapshot capture_section_mesh(const World& world, SectionPos pos);
+Mesh build_snapshot_mesh(const MeshSnapshot& snapshot,std::size_t max_vertices=98304,
+    BlockStyleResolver resolve=placeholder_style,void* context=nullptr);
+// Visitor allows alternative vertex formats to consume the exact same
+// culled quad stream without allocating an intermediate flat-color mesh.
+struct MeshStats { std::size_t faces=0,quads=0,opaque_vertices=0; bool complete=true; };
+using MeshQuadVisitor = bool (*)(BlockState state,int axis,int direction,
+    unsigned width,unsigned height,const MeshVertex* six_vertices,void* context);
+MeshStats visit_snapshot_quads(const MeshSnapshot& snapshot,std::size_t max_vertices,
+    BlockStyleResolver resolve,void* style_context,MeshQuadVisitor visitor,void* visitor_context);
+// Local coordinates are exact even at large world positions. Caller translates
+// per section after subtracting camera origin in double precision.
+MeshStats visit_snapshot_quads_local(const MeshSnapshot& snapshot,std::size_t max_vertices,
+    BlockStyleResolver resolve,void* style_context,MeshQuadVisitor visitor,void* visitor_context);
+// Stateless per-section meshing; caller supplies stable world during generation.
+// Missing sections are treated as air and require neighbor remesh on arrival.
+// Actual axis-aligned cube face culling/greedy rectangles. Atlas/custom models
+// will override the style and disable merging when UV repeat is unavailable.
+Mesh build_section_mesh(const World& world, SectionPos pos,std::size_t max_vertices=98304,
+    BlockStyleResolver resolve=placeholder_style,void* context=nullptr);
+}

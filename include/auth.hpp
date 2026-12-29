@@ -1,0 +1,122 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+namespace mc {
+// No bearer token, device secret, password or client secret crosses this ABI.
+// A real provider owns the credentials, destroys them on discard(), and must be
+// provisioned for the application's own approved client registration.
+enum class AuthStep : uint8_t {
+    device_start, device_poll, xbox_user, xbox_service, minecraft_token,
+    ownership, profile, microsoft_refresh, session_join
+};
+enum class AuthSessionDigest : uint8_t { legacy_signed_hex, protocol779_base32hex };
+enum class AuthReplyCode : uint8_t {
+    ok, pending, slow_down, temporary, declined, expired, not_owned,
+    invalid, not_provisioned
+};
+enum class AuthSecurity : uint8_t { no_connection, verified_https, rejected };
+struct AuthProfile {
+    std::array<char,33> uuid{};
+    std::array<char,17> name{};
+};
+struct AuthPrompt {
+    // Public, locally displayed only (never forwarded or stored in logs).
+    std::array<char,33> code{};
+    // Only the locally fixed Microsoft verification URI is displayed.
+    static constexpr const char* verification_uri = "https://microsoft.com/devicelogin";
+    uint64_t deadline_s = 0;
+};
+enum class AuthGoal : uint8_t { gameplay, microsoft_identity_only };
+struct AuthConfig {
+    std::array<char,37> client_id{}; // Dedicated VoxelLink3DS registration; no default.
+    bool allow_refresh = false;     // Explicit opt-in; memory-only refresh custody.
+    AuthGoal goal = AuthGoal::gameplay;
+};
+struct AuthRequest {
+    AuthStep step;
+    uint64_t generation;
+    std::string_view client_id;
+    bool allow_refresh;
+    std::string_view server_hash; // Only for session_join.
+    AuthSessionDigest digest_format = AuthSessionDigest::legacy_signed_hex;
+    AuthGoal goal = AuthGoal::gameplay;
+};
+struct AuthReply {
+    AuthReplyCode code = AuthReplyCode::invalid;
+    AuthSecurity security = AuthSecurity::no_connection;
+    // Typed, bounded data; provider must parse strictly and validate identity,
+    // service audience, entitlements, expiration, and real TLS before success.
+    std::array<char,33> user_code{};
+    uint32_t expires_in_s = 0;
+    uint32_t interval_s = 0;
+    AuthProfile profile{};
+    bool owns_java = false;
+};
+class AuthTransport {
+public:
+    virtual ~AuthTransport() = default;
+    // This is a provisioned-provider decision, not a way to self-approve.
+    virtual bool approved_registration(std::string_view client_id) const = 0;
+    virtual AuthReply exchange(const AuthRequest& request) = 0;
+    virtual void discard(uint64_t generation) noexcept = 0;
+};
+// Default production transport remains disabled pending provider agreements.
+class UnavailableAuthTransport final : public AuthTransport {
+public:
+    bool approved_registration(std::string_view) const override { return false; }
+    AuthReply exchange(const AuthRequest&) override { return {}; }
+    void discard(uint64_t) noexcept override {}
+};
+enum class AuthStatus : uint8_t {
+    idle, starting, waiting_for_browser, exchanging_xbox, exchanging_service,
+    verifying_ownership, loading_profile, ready, refreshing, failed, cancelled, identity_verified
+};
+enum class AuthError : uint8_t {
+    none, user_action_required, invalid_registration, provider_required,
+    invalid_response, tls_rejected, authorization_declined, expired,
+    not_owned, network_unavailable, clock_error
+};
+enum class AuthJoin : uint8_t { accepted, not_ready, invalid_request, wait, refused };
+class AuthFlow {
+public:
+    explicit AuthFlow(AuthTransport& provider) noexcept : provider_(provider) {}
+    ~AuthFlow();
+    AuthFlow(const AuthFlow&) = delete;
+    AuthFlow& operator=(const AuthFlow&) = delete;
+    // Must be called only after a local explicit sign-in action. No automatic
+    // device-code acquisition. Each tick performs at most one bounded exchange.
+    bool begin(const AuthConfig&, uint64_t monotonic_now_s, bool local_user_action);
+    AuthStatus tick(uint64_t monotonic_now_s);
+    void cancel() noexcept;
+    AuthStatus status() const noexcept { return status_; }
+    AuthError error() const noexcept { return error_; }
+    const AuthPrompt* prompt() const noexcept;
+    const AuthProfile* profile() const noexcept;
+    uint64_t next_action_s() const noexcept { return next_s_; }
+    // Call only during a user-requested gameplay session; the provider controls
+    // which authenticated profile may join. Never accepts arbitrary tokens.
+    AuthJoin authorize_session(std::string_view server_hash, uint64_t monotonic_now_s,
+                               bool locally_requested_gameplay,
+                               AuthSessionDigest format = AuthSessionDigest::legacy_signed_hex);
+private:
+    AuthTransport& provider_;
+    AuthConfig config_{};
+    AuthStatus status_ = AuthStatus::idle;
+    AuthError error_ = AuthError::none;
+    AuthStep step_ = AuthStep::device_start;
+    AuthPrompt prompt_{};
+    AuthProfile profile_{};
+    uint64_t generation_ = 0, last_now_ = 0, next_s_ = 0, deadline_s_ = 0;
+    uint64_t token_expiry_s_ = 0, last_join_s_ = 0;
+    uint32_t poll_interval_s_ = 5, temporary_failures_ = 0;
+    bool active_ = false, join_attempted_ = false;
+    bool monotonic(uint64_t now);
+    void fail(AuthError error) noexcept;
+    void erase() noexcept;
+    void transition(AuthStep, AuthStatus, uint64_t now) noexcept;
+};
+const char* auth_error_text(AuthError) noexcept;
+} // namespace mc

@@ -2,7 +2,7 @@
 
 VoxelLink3DS is an experimental, independently developed native C/C++ client for the New Nintendo 3DS, intended to interoperate with Minecraft: Java Edition servers.
 
-**Status: early development / technical feasibility testing.** The project is not yet a playable public release. Successful hardware qualification and authorization to access the relevant game services are prerequisites for release.
+**Status: experimental v12 source preview / pre-alpha.** The project is not yet a playable public release. Successful hardware qualification and authorization to access the relevant game services are prerequisites for release.
 
 ## Project goals
 
@@ -14,7 +14,7 @@ VoxelLink3DS is an experimental, independently developed native C/C++ client for
 
 ## Current development
 
-Native application builds and host-side tests exist for foundational rendering, world storage, gameplay logic and protocol handling. Network interoperability is being evaluated with synthetic test fixtures. Real authenticated multiplayer compatibility and sustained performance on physical hardware have not yet been established.
+Native application builds and host-side tests cover rendering, world storage, gameplay logic and protocol handling. On physical New Nintendo 3DS hardware, v12 completed a 600-second synthetic TCP streaming test at approximately 56.14 submitted FPS in 124 MiB mode, with no frame-start failures. The workload used original generated terrain; incomplete mesh coverage under the current geometry cap and frame-time variation remain known limitations. Real Minecraft-server interoperability and live account authentication have not been qualified. See [development status](docs/STATUS.md) and [build instructions](docs/BUILD.md).
 
 ## Account authentication and game ownership
 
@@ -26,6 +26,6 @@ Valid authentication and game ownership will be required before enabling gamepla
 
 VoxelLink3DS is an independent homebrew research and development project. It is not an official Minecraft product and is not affiliated with or endorsed by Mojang Studios, Microsoft or Nintendo.
 
-No proprietary Minecraft game files or assets will be distributed with the client. Source-code licensing and public distribution are pending review. This repository currently serves as the public project information page; source code and binaries are not yet published here.
+No proprietary Minecraft game files or assets will be distributed with the client. This repository contains a cleaned v12 development source snapshot, tests and original diagnostic artwork. No binaries or private development records are published. A formal source-code license has not yet been selected; see [provenance and licensing](docs/PROVENANCE.md). Public visibility alone does not grant an open-source redistribution license.
 
 Development and any future distribution are intended to comply with the applicable [Minecraft EULA](https://www.minecraft.net/eula) and [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines).

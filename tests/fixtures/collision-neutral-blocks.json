@@ -1,0 +1,37 @@
+[
+  {
+    "name": "air",
+    "minStateId": 0,
+    "maxStateId": 0
+  },
+  {
+    "name": "stone",
+    "minStateId": 1,
+    "maxStateId": 1
+  },
+  {
+    "name": "slab",
+    "minStateId": 2,
+    "maxStateId": 4
+  },
+  {
+    "name": "flower",
+    "minStateId": 5,
+    "maxStateId": 5
+  },
+  {
+    "name": "extended",
+    "minStateId": 6,
+    "maxStateId": 6
+  },
+  {
+    "name": "missing",
+    "minStateId": 7,
+    "maxStateId": 7
+  },
+  {
+    "name": "dual",
+    "minStateId": 9,
+    "maxStateId": 9
+  }
+]

@@ -1,0 +1,14 @@
+/build/
+/*.elf
+/*.3dsx
+/*.smdh
+/*.cia
+
+__pycache__/
+*.py[cod]
+*.dmp
+*.log
+.env
+.env.*
+*.pem
+*.key
