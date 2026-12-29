@@ -8,4 +8,4 @@ Public protocol and engine references are documented in [reference research](ref
 
 No Minecraft game code, assets, server JAR, live account credentials or private keys are included. User-supplied resource packs are not redistributed.
 
-The project owner has not yet selected a formal source-code license. This is a public source preview, not a grant of permission to redistribute or modify the code beyond applicable law and GitHub's terms. A separate license decision and release review are pending.
+The project owner has selected the [MIT License](../LICENSE) for original VoxelLink3DS source code and documentation. Preserve its copyright and permission notices when redistributing copies or substantial portions. Third-party dependencies and materials retain their own licenses. Compiled binary distribution remains subject to dependency-license review and applicable game-service requirements.

@@ -26,6 +26,6 @@ Valid authentication and game ownership will be required before enabling gamepla
 
 VoxelLink3DS is an independent homebrew research and development project. It is not an official Minecraft product and is not affiliated with or endorsed by Mojang Studios, Microsoft or Nintendo.
 
-No proprietary Minecraft game files or assets will be distributed with the client. This repository contains a cleaned v12 development source snapshot, tests and original diagnostic artwork. No binaries or private development records are published. A formal source-code license has not yet been selected; see [provenance and licensing](docs/PROVENANCE.md). Public visibility alone does not grant an open-source redistribution license.
+No proprietary Minecraft game files or assets will be distributed with the client. This repository contains a cleaned v12 development source snapshot, tests and original diagnostic artwork. No binaries or private development records are published. Original project source and documentation are available under the [MIT License](LICENSE). Third-party dependencies retain their respective licenses; see [provenance and licensing](docs/PROVENANCE.md).
 
 Development and any future distribution are intended to comply with the applicable [Minecraft EULA](https://www.minecraft.net/eula) and [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines).
