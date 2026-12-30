@@ -136,7 +136,11 @@ AuthStatus AuthFlow::tick(uint64_t now) {
         deadline_s_ = now + max_exchange_wait;
         transition(AuthStep::microsoft_refresh, AuthStatus::refreshing, now);
     }
-    if (now >= deadline_s_) { fail(AuthError::expired); return status_; }
+    if (now >= deadline_s_ ||
+        ((step_ == AuthStep::ownership || step_ == AuthStep::profile) &&
+         now >= token_expiry_s_)) {
+        fail(AuthError::expired); return status_;
+    }
     if (now < next_s_) return status_;
 
     const AuthReply reply = provider_.exchange({
@@ -245,7 +249,15 @@ AuthJoin AuthFlow::authorize_session(std::string_view server_hash, uint64_t now,
     if (!locally_requested_gameplay || !valid_hash(server_hash, format)) return AuthJoin::invalid_request;
     if (!active_ || !monotonic(now) || status_ != AuthStatus::ready)
         return AuthJoin::not_ready;
-    if (now >= token_expiry_s_) return AuthJoin::not_ready;
+    if (now >= token_expiry_s_) {
+        // A direct join request must not leave an expired identity publicly
+        // ready until some future worker tick. No refresh exchange occurs here.
+        if (config_.allow_refresh) {
+            deadline_s_ = now + max_exchange_wait;
+            transition(AuthStep::microsoft_refresh, AuthStatus::refreshing, now);
+        } else fail(AuthError::expired);
+        return AuthJoin::not_ready;
+    }
     if (join_attempted_ && now < last_join_s_ + 2) return AuthJoin::wait;
     join_attempted_ = true;
     last_join_s_ = now;
@@ -262,6 +274,8 @@ AuthJoin AuthFlow::authorize_session(std::string_view server_hash, uint64_t now,
     if (reply.code == AuthReplyCode::expired) fail(AuthError::expired);
     else if (reply.code == AuthReplyCode::not_owned) fail(AuthError::not_owned);
     else if (reply.code == AuthReplyCode::not_provisioned) fail(AuthError::provider_required);
+    else if (reply.code == AuthReplyCode::declined) fail(AuthError::authorization_declined);
+    else fail(AuthError::invalid_response);
     return AuthJoin::refused;
 }
 const char* auth_error_text(AuthError error) noexcept {

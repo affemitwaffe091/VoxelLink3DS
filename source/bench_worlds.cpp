@@ -47,8 +47,25 @@ BenchCamera bench_camera(BenchWorld w,double seconds) noexcept{
     const double y=w==BenchWorld::caves?21.0:w==BenchWorld::mountains?55.0:w==BenchWorld::buildings?19.0:14.0;
     return {8+std::sin(angle)*10,y,8+std::cos(angle)*10,float(180.+t*12.),float(w==BenchWorld::caves?0.:22.)};
 }
+void generate_visual_probe_section(SectionPos p,std::array<BlockState,SECTION_VOLUME>& data){
+    // Original, deliberately asymmetric, all scene pixels stable across modes.
+    for(int y=0;y<16;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){
+        const int X=p.x*16+x,Y=p.y*16+y,Z=p.z*16+z;BlockState state=0;
+        if(Y==0)state=1;
+        if(Z>=13&&Z<=16&&Y>=1&&Y<=5){
+            if(X>=-1&&X<=1)state=3;
+            if(X>=4&&X<=6)state=(Y==1||Y==5)?5:4;
+            if(X>=9&&X<=11)state=7;
+            if(X>=14&&X<=16)state=6;
+        }
+        if(Y==1&&Z>=10&&Z<=12&&X>=2&&X<=14)state=((X+Z)&1)?8:9;
+        if(Z>=18&&Z<=21&&Y>=1&&Y<=3&&X>=2&&X<=14)state=((X+Y)&1)?2:5;
+        data[section_index(x,y,z)]=state;
+    }
+}
+BenchCamera visual_probe_camera() noexcept{return {8,6,6,0,9};}
 std::vector<SectionPos> bench_positions(unsigned radius){
-    radius=std::min(radius,8u);std::vector<SectionPos> result;int r=int(radius);
+    radius=std::min(radius,10u);std::vector<SectionPos> result;int r=int(radius);
     for(int x=-r;x<=r;++x)for(int z=-r;z<=r;++z)for(int y=0;y<4;++y)result.push_back({x,y,z});
     std::sort(result.begin(),result.end(),[](auto a,auto b){int da=a.x*a.x+a.z*a.z,db=b.x*b.x+b.z*b.z;if(da!=db)return da<db;return a<b;});return result;
 }

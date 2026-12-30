@@ -1,0 +1,49 @@
+#include "indexed_quads.hpp"
+namespace mc {
+PairedColorVertex pair_color_vertex(CompactVertex c) noexcept{
+ auto f=compact_to_float(c);
+ return {f.x,f.y,f.z,float(unsigned(c.r)*256u+c.g),float(unsigned(c.b)*256u+c.a),f.u,f.v};
+}
+bool pair_position_vertex(CompactVertex c,PairedPositionVertex& out) noexcept{
+ if(c.pad!=0&&c.pad!=1)return false;
+ const int scale=c.pad==1?1:16;
+ int x=int(c.x)*scale,y=int(c.y)*scale,z=int(c.z)*scale;
+ if(x<0||x>256||y<0||y>256||z<0||z>256)return false;
+ auto f=pair_color_vertex(c);
+ out={float(y==256?-x-1:x*256+y),f.z,f.rg,f.ba,f.u,f.v};return true;
+}
+namespace {
+bool equal(CompactVertex a,CompactVertex b) noexcept {
+ return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a&&a.u==b.u&&a.v==b.v&&a.pad==b.pad;
+}
+}
+bool index_quad(const CompactVertex* s,std::array<CompactVertex,4>& dst) noexcept{
+ if(!s||!equal(s[0],s[3]))return false;
+ if(equal(s[2],s[4])){
+   // A B C / A C D
+   dst={s[0],s[1],s[2],s[5]};return true;
+ }
+ if(equal(s[1],s[5])){
+   // A C B / A D C. Rotate each triangle cyclically, no winding change.
+   // C B A / C A D -> shared 0 1 2 / 0 2 3.
+   dst={s[1],s[2],s[0],s[4]};return true;
+ }
+ return false;
+}
+bool can_index_quads(const CompactMesh& m) noexcept{
+ if(!m.stats.complete||m.vertices.size()>indexed_quad_count_limit*6||m.vertices.size()%6||
+    m.stats.opaque_vertices>m.vertices.size()||m.stats.opaque_vertices%6)return false;
+ std::array<CompactVertex,4> four{};
+ for(std::size_t i=0;i<m.vertices.size();i+=6)if(!index_quad(m.vertices.data()+i,four))return false;
+ return true;
+}
+bool fill_shared_quad_indices(std::uint16_t* out,std::size_t count) noexcept{
+ if(!out||!count||count%6||count>indexed_quad_count_limit*6)return false;
+ for(std::size_t i=0;i<count/6;++i){
+   const auto base=static_cast<std::uint16_t>(i*4);
+   out[6*i]=base;out[6*i+1]=base+1;out[6*i+2]=base+2;
+   out[6*i+3]=base;out[6*i+4]=base+2;out[6*i+5]=base+3;
+ }
+ return true;
+}
+}

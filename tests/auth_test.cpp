@@ -204,5 +204,46 @@ int main() {
         assert(t.discards==1 && t.calls.size()==2 && t.queue.empty());
         assert(f.authorize_session("abcd",106,true)==AuthJoin::not_ready);
     }
+    {
+        FakeTransport t; AuthFlow f(t); ready(f,t);
+        assert(f.authorize_session("abcd",165,true)==AuthJoin::not_ready);
+        assert(f.error()==AuthError::expired && !f.profile() && t.discards==1);
+        assert(t.calls.size()==7);
+        f.cancel(); assert(t.discards==1);
+    }
+    {
+        FakeTransport t; AuthFlow f(t); ready(f,t,100,true);
+        assert(f.authorize_session("abcd",165,true)==AuthJoin::not_ready);
+        assert(f.status()==AuthStatus::refreshing && !f.profile());
+        assert(t.calls.size()==7 && !t.discards);
+        f.cancel(); assert(t.discards==1);
+        f.tick(166); assert(t.calls.size()==7);
+    }
+    {
+        FakeTransport t; AuthFlow f(t);
+        t.push(AuthStep::device_start,device());
+        t.push(AuthStep::device_poll,success());
+        t.push(AuthStep::xbox_user,success());
+        t.push(AuthStep::xbox_service,success());
+        t.push(AuthStep::minecraft_token,token(1));
+        assert(f.begin(configuration(),100,true));
+        f.tick(100);
+        for(unsigned i=0;i<4;++i)f.tick(105);
+        assert(f.status()==AuthStatus::verifying_ownership);
+        f.tick(106);
+        assert(f.error()==AuthError::expired && t.discards==1 && t.calls.size()==5);
+    }
+    {
+        FakeTransport t; AuthFlow f(t); ready(f,t);
+        t.push(AuthStep::session_join,response(AuthReplyCode::declined));
+        assert(f.authorize_session("abcd",106,true)==AuthJoin::refused);
+        assert(f.error()==AuthError::authorization_declined && !f.profile() && t.discards==1);
+    }
+    {
+        FakeTransport t; AuthFlow f(t); ready(f,t,100,true);
+        t.push(AuthStep::microsoft_refresh,response(AuthReplyCode::declined));
+        f.tick(165); assert(f.error()==AuthError::authorization_declined && t.discards==1);
+        assert(!f.profile());f.tick(170);assert(t.calls.size()==8);
+    }
     std::cout << "Auth lifecycle fixtures: PASS (no real service, credential, or network traffic)\n";
 }

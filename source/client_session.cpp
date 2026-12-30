@@ -1,5 +1,6 @@
 #include "client_session.hpp"
 #include <array>
+#include <algorithm>
 #include <cstring>
 #include <cmath>
 #include <limits>
@@ -21,6 +22,8 @@ void ClientSession::close(){
 void ClientSession::fail_callback(const char* err){if(!callback_failed_)error_=err;callback_failed_=true;}
 bool ClientSession::begin_status(const Endpoint& e,int timeout_ms){
     close();protocol_=Protocol{};error_.clear();callback_failed_=false;
+    columns_.clear();columns_received_=columns_retired_=peak_columns_=0;
+    unchanged_sections_=unchanged_blocks_=0;
     if(!protocol_.begin_status(e.host,e.port)){error_="invalid status request";close();return false;}
     if(!socket_.connect(e.host,e.port,timeout_ms)){error_=socket_.error();close();return false;}
     return true;
@@ -38,8 +41,19 @@ bool ClientSession::begin_fixture(World& w,Gameplay& g,ModRegistry& r){
     };
     protocol_.on_section=[this](int32_t x,int32_t y,int32_t z,const uint32_t* states,size_t count){
         if(callback_failed_)return;
-        if(!world_||!world_->put_section({x,y,z},states,count)){fail_callback("world section budget or shape rejected");return;}
-        if(section_changed)section_changed({x,y,z});
+        SectionPos pos{x,y,z};
+        if(world_&&states&&count==SECTION_VOLUME){
+            if(const auto* old=world_->section(pos)){
+                size_t i=0;while(i<count&&old->at(i)==states[i])++i;
+                if(i==count){++unchanged_sections_;return;}
+            }
+        }
+        if(!world_||!world_->put_section(pos,states,count)){fail_callback("world section budget or shape rejected");return;}
+        if(section_changed)section_changed(pos);
+    };
+    protocol_.on_column=[this](int32_t x,int32_t z,size_t count){
+        if(callback_failed_||!world_||count!=protocol_.sections_per_column())return;
+        columns_.emplace(x,z);++columns_received_;peak_columns_=std::max(peak_columns_,columns_.size());
     };
     protocol_.on_forget=[this](int32_t x,int32_t z){
         if(callback_failed_||!world_)return;
@@ -50,17 +64,21 @@ bool ClientSession::begin_fixture(World& w,Gameplay& g,ModRegistry& r){
         for(auto it=sections.lower_bound({x,min,min});it!=sections.end()&&it->first.x==x;++it)
             if(it->first.z==z)removed.push_back(it->first);
         for(auto pos:removed){world_->erase_section(pos);if(section_changed)section_changed(pos);}
+        columns_retired_+=columns_.erase({x,z});
     };
     protocol_.on_block=[this](int32_t x,int32_t y,int32_t z,uint32_t state){
         if(callback_failed_||!world_)return;
         auto pos=section_position(x,y,z);
         // Ignore unloaded sections; never manufacture a partial section from one update.
         if(!world_->has_section(pos))return;
+        if(world_->block(x,y,z)==state){++unchanged_blocks_;return;}
         if(!world_->set_block(x,y,z,state)){fail_callback("world update budget rejected");return;}
-        if(section_changed)section_changed(pos);
+        if(block_changed)block_changed(x,y,z);
+        else if(section_changed)section_changed(pos);
     };
     protocol_.on_world_reset=[this](bool clear_registry){
         if(callback_failed_||!world_||!game_)return;
+        columns_retired_+=columns_.size();columns_.clear();
         while(!world_->sections().empty()){auto pos=world_->sections().begin()->first;world_->erase_section(pos);if(section_changed)section_changed(pos);}
         if(clear_registry&&registries_)registries_->clear();
         game_->reset();game_->set_emitter(emit,this);gameplay_wire_.reset();ready_sent_=false;
@@ -97,6 +115,21 @@ bool ClientSession::event(const GameplayEvent& e){
 bool ClientSession::fixture_ready(){
     if(!fixture_mode_||ready_sent_||callback_failed_||!game_||!game_->ready()||!world_||!world_->section_count())return false;
     ready_sent_=protocol_.send_player_loaded();return ready_sent_;
+}
+StreamCoverage ClientSession::stream_coverage(int32_t cx,int32_t cz,unsigned radius)const {
+    StreamCoverage result{};
+    result.advertised_radius=protocol_.advertised_radius();result.sections_per_column=protocol_.sections_per_column();
+    result.total_columns=columns_.size();result.columns_received=columns_received_;result.columns_retired=columns_retired_;result.peak_columns=peak_columns_;
+    if(radius>8||cx<-1875000||cx>1875000||cz<-1875000||cz>1875000)return result;
+    result.expected_columns=size_t(2*radius+1)*(2*radius+1);
+    for(int32_t z=cz-int32_t(radius);z<=cz+int32_t(radius);++z)
+        for(int32_t x=cx-int32_t(radius);x<=cx+int32_t(radius);++x)
+            result.loaded_columns+=columns_.count({x,z});
+    result.missing_columns=result.expected_columns-result.loaded_columns;
+    result.outside_columns=result.total_columns-result.loaded_columns;
+    result.expected_sections=result.expected_columns*result.sections_per_column;
+    result.loaded_sections=result.loaded_columns*result.sections_per_column;
+    return result;
 }
 bool ClientSession::pump(){
     if(!socket_.active())return false;

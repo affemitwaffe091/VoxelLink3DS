@@ -243,3 +243,89 @@ The ordinary curl-maintained Mozilla trust bundle from [official CA extract](htt
 New `verify_reviewed_ca_bundle` verifies exact length and SHA-256 using standard crypto, enabled by VOXELLINK_AUTH_TRUST_MBEDTLS on console; host test used OpenSSL. Default disabled returns false. Host test passed exact file, altered same-size file, truncated file and absent path. Production Microsoft identity provider now requires this exact reviewed CA before accepting registration and again before each request; test-only localhost provider excluded from production. Certificate and hostname checks remain enabled independently. Pinned bundle identity alone does not establish certificate validity or clock accuracy.
 
 Standalone credential-free probe now verifies its immutable ROMFS CA bundle and compares POSIX time with libctru's documented [milliseconds-since-1900](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/os.h) epoch conversion (difference ≤2 s, broad plausible range). It prints interpreted UTC on local screen and requires the player explicitly compare it against real UTC and press A to authorize the public metadata check. The two clocks may share source and cannot detect a local-time offset themselves. No clock changes, server-time trust or certificate validity bypass; wrong UTC means do not start. No identity/token endpoint contacted. ARM ELF build/auth/auth_tls_reviewed_probe.elf SHA-256 `1571e1dfcf3031e07b6b86b88e49049892a12380faa6b72ab053a68ce193f2aa` links actual curl+mbedTLS with the source auth_trust.cpp and macro VOXELLINK_AUTH_TRUST_MBEDTLS added to previous standalone build. Lead exclusively owns packaging and physical local consent; no device operations performed. Exact native owner-config source object rebuilt with trust gate and local synthetic Microsoft fixture regression passed. Actual physical TLS and public-client settings remain unverified; Mojang approval still required for game-service access.
+
+## Milestone 4 asynchronous credential-free readiness
+
+The native stand-alone probe now uses the same dedicated worker/cancellation
+pattern as the application auth panel. `AuthReadiness` is an additive reusable
+controller; no secrets, application identifiers, or account traffic. Y takes
+a fresh UTC/monotonic snapshot; the user compares displayed UTC with an
+independent reference and explicitly presses A within 30 seconds. A cannot
+start a check without Y, and a synthetic clock jump, stale confirmation, bad
+epoch agreement or monotonic regression fails before transport. The worker
+rechecks freshness immediately before verifying the pinned ROMFS CA and issuing
+the bounded public metadata GET. B cancels and drops any eventual stale result;
+the bounded in-flight HTTPS exchange may retire. START cancels and joins the
+worker before curl, SOC or ROMFS teardown. Y/A are not a request to start a
+personal sign-in, and no credentials are used. Remote A input is not user consent.
+Use `svcGetSystemTick()/(SYSCLOCK_ARM11/1000)` as the monotonic millisecond clock;
+`osGetTime()` is wall-clock and must not be used for auth timeouts.
+
+Host UBSan `tests/auth_readiness_test.cpp` verifies two local actions, missing
+consent, UTC drift, expired confirmation, cancel before service, stale queued
+request, and fail-closed missing reviewed ROMFS. Actual ARM ELF
+`build/auth/auth_tls_async_probe.elf` SHA-256
+`bfd3e43248e4d64f30cd1aabf0bdffa474fc14ed9f3d36c0242cf3a0210de805`
+links libctru, curl and mbedTLS with reviewed trust configuration; immutable
+private ROMFS remains `build/auth/trust-romfs/ca.pem` with the pinned digest above.
+Lead owns any packaging/physical testing. Hardware currently reserved for
+renderer work; physical TLS certificate/UTC acceptance is not yet demonstrated.
+No actual account requests, device codes, tokens, or Minecraft service access
+occurred. Owner still must confirm Entra public-client configuration and secure
+the distinct Mojang API approval. No private client ID or trust material committed.
+The readiness GET verifies only generic public Microsoft identity connectivity,
+not eligibility or approval of this specific app.
+
+## Milestone 4 lifecycle audit and owner-only status check
+
+The production Microsoft-only provider still deliberately stops after the
+successful identity issuer response. It retains only the short-lived device
+secret within one worker generation while polling; discard, cancel, expiry,
+destruction and terminal success clear it. No usable bearer or refresh token
+is retained, persisted or exported. A future approved game provider must
+implement its own secret custody and disposal behind AuthTransport; these
+fixtures are not evidence of production refresh or game-service authentication.
+
+Fixed two state-machine expiry gaps with neutral fixtures: an expired direct
+join now immediately loses ready/profile visibility (discard when refresh is
+not opted in; schedule but do not perform refresh in the join call otherwise);
+an expired token cannot continue to entitlement/profile operations. Unexpected
+join denial now clears the generation instead of preserving apparently ready
+status. Tests also cover cancellation while refresh is queued, a denied
+refresh, no repeat exchange, and exactly-once discard after logout. Existing
+same-account refresh, clock-regression, TLS rejection, synthetic HTTPS OAuth
+wire, and threaded cancellation tests remain passing. ARM auth object compiles.
+
+### Manual status check for the owner
+
+- In the official [Microsoft Entra admin center](https://entra.microsoft.com/),
+  select your existing VoxelLink3DS registration via Entra ID / App registrations
+  in the correct directory. On Overview, privately compare its Application
+  (client) ID with the registered configuration. Use the existing registration,
+  not one belonging to a launcher or another developer.
+- Confirm the supported account audience includes personal Microsoft accounts
+  (the intended Xbox/Minecraft audience); see
+  [Microsoft app registration documentation](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app).
+  Under Authentication, Advanced settings, verify mobile/desktop public-client
+  flows enabled for this public device-code application. Microsoft documents
+  this distinction for device authorization in
+  [its public-client guidance](https://learn.microsoft.com/en-us/entra/identity-platform/msal-client-applications)
+  and [the client-type troubleshooting page](https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/app-integration/confidential-client-application-authentication-error-aadsts7000218).
+  No client secret, passwords, device codes, screenshots with secrets, or token
+  exports are needed to report those settings. Changing them is the owner's
+  decision; this checklist is read-only.
+- Separate game-service eligibility: review the original request's confirmation
+  and any response received from Mojang. Follow the submission/status channel
+  supplied by that official correspondence. If needed, use
+  [Minecraft Help's official Java Edition API review article](https://help.minecraft.net/hc/en-us/articles/16254801392141-New-Java-Edition-Game-Service-API-Review-or-Application-Process)
+  and its supported contact route. Its localized official search index
+  describes manual review, but the article renderer currently returns only
+  site navigation; we could not corroborate a self-service status dashboard,
+  documented public approval-status API, or current review ETA. No inference
+  that an undocumented status service is impossible. Do not query protected
+  game services to infer approval. The existing submission is not proof of
+  acceptance; Entra registration, public-client settings, generic identity
+  connectivity, and Mojang permission are four distinct milestones.
+- Only a documented approval response applicable to this own registration
+  would permit future game-service implementation/qualification. The existing
+  game-service gate remains closed; no real user login initiated by this task.

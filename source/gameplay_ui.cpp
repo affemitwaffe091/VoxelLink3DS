@@ -39,7 +39,7 @@ Input normalize_device_input(const DeviceInput&d,const InputProfile&profile,doub
     out.yaw_delta=lx*p.yaw_rate*dt;out.pitch_delta=ly*p.pitch_rate*dt*(p.invert_y?-1.f:1.f);
     out.jump=p.swap_jump_sprint?d.b:d.a;out.sprint=p.swap_jump_sprint?d.a:d.b;out.sneak=d.l;return out;
 }
-InventoryView inventory_view(const Gameplay&g,bool open){
+InventoryView inventory_view(const Gameplay&g,bool open,size_t page){
     InventoryView view{};
     const bool player_window=g.container_id()==0&&g.slot_count()==46&&g.container_known();
     bool known=player_window||g.player_inventory_known();
@@ -47,6 +47,18 @@ InventoryView inventory_view(const Gameplay&g,bool open){
     const auto add=[&](int x,int y,int w,int h,int index,UiCellKind kind,bool active,bool selected){
         auto& c=view.cells[view.count++];c={x,y,w,h,index,kind,known?items[index]:ItemStack{},known,active,selected};
     };
+    if(open&&g.container_id()>0){
+        view.remote_menu=true;
+        const size_t count=g.slot_count();view.pages=std::max(size_t(1),(count+35)/36);
+        view.page=std::min(page,view.pages-1);
+        for(size_t i=view.page*36;i<std::min(count,(view.page+1)*36);++i){
+            int cell=int(i%36);
+            auto& c=view.cells[view.count++];
+            c={7+(cell%9)*34,30+(cell/9)*34,34,34,int(i),UiCellKind::inventory,
+               g.container_known()?g.slots()[i]:ItemStack{},g.container_known(),false,false};
+        }
+        view.cursor=g.cursor();view.cursor_known=g.container_known();return view;
+    }
     if(open){
         // Current click protocol permits ordinary unrestricted player slots only.
         // A 2x2 crafting preview displays actual server-owned input and output slots
@@ -65,7 +77,7 @@ InventoryView inventory_view(const Gameplay&g,bool open){
     }
     return view;
 }
-std::string inventory_console(const Gameplay&g,bool open){
+std::string inventory_console(const Gameplay&g,bool open,size_t page){
     std::array<std::array<char,40>,29> grid{};
     for(auto& row:grid)row.fill(' ');
     auto put=[&](int row,int col,const std::string&s){
@@ -79,8 +91,16 @@ std::string inventory_console(const Gameplay&g,bool open){
         return item.item>9999?std::string("####"):std::to_string(item.item);
     };
     auto short_count=[](ItemStack item){return item.count>9999?std::string("####"):std::to_string(item.count);};
-    auto view=inventory_view(g,open);
-    if(open){
+    auto view=inventory_view(g,open,page);
+    if(open&&view.remote_menu){
+        put(0,0,"SERVER CONTAINER "+std::to_string(g.container_id()));
+        put(1,0,"Page "+std::to_string(view.page+1)+"/"+std::to_string(view.pages)+" / "+std::to_string(g.slot_count())+" slots");
+        put(2,0,"Inspect only; unknown menu rules");
+        put(22,0,"Item ID / count; ? unknown components");
+        put(23,0,view.cursor_known?"Cursor: "+short_item(view.cursor,true)+" x"+short_count(view.cursor):"Cursor unknown");
+        put(24,0,"< PREV");put(24,30,"NEXT >");
+        put(27,0,"L+Y close / touch page controls");
+    }else if(open){
         put(0,0,"PLAYER INVENTORY (server-owned)");
         if(view.crafting_preview){
             std::string craft="Craft ";
@@ -134,12 +154,12 @@ bool permitted(KeyboardPurpose purpose,char ch){
 bool TouchKeyboard::open(KeyboardPurpose p,const std::string&initial){
     if(initial.size()>(p==KeyboardPurpose::chat?256u:260u))return false;
     for(char ch:initial)if(!permitted(p,ch))return false;
-    purpose_=p;text_=initial;state_=KeyboardState::editing;shift_=symbols_=false;return true;
+    purpose_=p;text_=initial;state_=KeyboardState::editing;shift_=symbols_=false;++revision_;return true;
 }
-void TouchKeyboard::backspace(){if(state_==KeyboardState::editing&&!text_.empty())text_.pop_back();}
-void TouchKeyboard::accept(){if(state_==KeyboardState::editing&&!text_.empty())state_=KeyboardState::accepted;}
-void TouchKeyboard::cancel(){if(state_==KeyboardState::editing){text_.clear();state_=KeyboardState::cancelled;}}
-void TouchKeyboard::close(){text_.clear();shift_=symbols_=false;state_=KeyboardState::closed;}
+void TouchKeyboard::backspace(){if(state_==KeyboardState::editing&&!text_.empty()){text_.pop_back();++revision_;}}
+void TouchKeyboard::accept(){if(state_==KeyboardState::editing&&!text_.empty()){state_=KeyboardState::accepted;++revision_;}}
+void TouchKeyboard::cancel(){if(state_==KeyboardState::editing){text_.clear();state_=KeyboardState::cancelled;++revision_;}}
+void TouchKeyboard::close(){if(state_!=KeyboardState::closed)++revision_;text_.clear();shift_=symbols_=false;state_=KeyboardState::closed;}
 bool TouchKeyboard::touch(int x,int y){
     if(state_!=KeyboardState::editing||x<0||x>=320||y<keyboard_top||y>=keyboard_top+5*row_height)return false;
     int row=(y-keyboard_top)/row_height;
@@ -147,12 +167,12 @@ bool TouchKeyboard::touch(int x,int y){
         char ch=key_row(symbols_,row)[x/key_width];
         if(shift_&&ch>='a'&&ch<='z')ch=char(ch-'a'+'A');
         if(text_.size()>=(purpose_==KeyboardPurpose::chat?256u:260u)||!permitted(purpose_,ch))return false;
-        text_+=ch;shift_=false;return true;
+        text_+=ch;shift_=false;++revision_;return true;
     }
     switch(x/64){
-        case 0:shift_=!shift_;return true;
-        case 1:symbols_=!symbols_;return true;
-        case 2:if(purpose_==KeyboardPurpose::chat&&text_.size()<256){text_+=' ';return true;}return false;
+        case 0:shift_=!shift_;++revision_;return true;
+        case 1:symbols_=!symbols_;++revision_;return true;
+        case 2:if(purpose_==KeyboardPurpose::chat&&text_.size()<256){text_+=' ';++revision_;return true;}return false;
         case 3:backspace();return true;
         case 4:accept();return state_==KeyboardState::accepted;
     }
@@ -179,6 +199,20 @@ std::string TouchKeyboard::console()const{
     std::string out;out.reserve(29*40);
     for(size_t i=0;i<grid.size();++i){size_t n=grid[i].size();while(n&&grid[i][n-1]==' ')--n;out.append(grid[i].data(),n);if(i+1<grid.size())out+='\n';}
     return out;
+}
+bool UiEdgeLatch::capture(uint64_t ms,uint32_t allowed,UiEdge edge){
+    edge.down&=allowed;
+    if(!edge.down)return false;
+    if(pending_&&(ms<time_||ms-time_>expiry_ms)){pending_=false;++expired_;}
+    if(pending_){++coalesced_;return false;}
+    if(edge.touched&&(edge.x<0||edge.x>=320||edge.y<0||edge.y>=240))return false;
+    edge_=edge;time_=ms;pending_=true;return true;
+}
+bool UiEdgeLatch::take(uint64_t ms,UiEdge&out){
+    if(!pending_)return false;
+    pending_=false;
+    if(ms<time_||ms-time_>expiry_ms){++expired_;return false;}
+    out=edge_;return true;
 }
 ChatKeyboardResult open_chat_keyboard(Gameplay&){return ChatKeyboardResult::unavailable;}
 std::string gameplay_hud(const Gameplay&g,const HudVitals&v){

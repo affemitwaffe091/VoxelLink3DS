@@ -20,9 +20,12 @@ int main(){
     hit=touch_cell(view,45,2);assert(hit&&hit->kind==UiCellKind::craft_output&&hit->slot==0&&!hit->actionable);
     hit=touch_cell(view,8,31);assert(hit&&hit->slot==9&&hit->actionable);
     assert(g.open_container(3,0,2));view=inventory_view(g,true);
-    assert(view.crafting_preview&&touch_cell(view,8,2)->known&&!touch_cell(view,8,31)->actionable);
-    auto text=inventory_console(g,true);assert(text.find("Craft")!=std::string::npos&&text.find("preview only")!=std::string::npos);
+    assert(view.remote_menu&&!view.crafting_preview&&touch_cell(view,8,2)==nullptr&&!touch_cell(view,8,31)->actionable);
+    auto text=inventory_console(g,true);assert(text.find("SERVER CONTAINER")!=std::string::npos&&text.find("Inspect only")!=std::string::npos);
     size_t lines=1,line=0;for(char ch:text){if(ch=='\n'){assert(line<40);line=0;++lines;}else ++line;}assert(lines==29&&line<40);
+    ItemStack chest[90]{};chest[89]={17,4,true};assert(g.open_container(5,2,90)&&g.container_snapshot(5,2,chest,90));
+    view=inventory_view(g,true,2);assert(view.page==2&&view.pages==3&&view.count==18);
+    hit=touch_cell(view,8+8*34,31+34);assert(hit&&hit->slot==89&&hit->item.count==4&&!hit->actionable);
     assert(open_chat_keyboard(g)==ChatKeyboardResult::unavailable);
     std::puts("PASS configurable normalization, bounded transactional profile, exact inventory hitbox, authoritative read-only crafting preview, native keyboard host fallback");
 }

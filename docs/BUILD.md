@@ -25,3 +25,5 @@ make host-test
 ```
 
 Tests use original generated fixtures and loopback network services. No Microsoft account, live game login, external server or proprietary game assets are required. The optional credential-free TLS diagnostic and separate experimental identity provider are not enabled in the ordinary build. Do not configure unrelated application IDs or weaken TLS verification.
+
+The ordinary v15 CIA retains the 124 MiB application mode. The packed render paths are opt-in, not the default. Milestone 4 targeted regressions can also be run with `sh tools/check-m4-host.sh`. The top-screen comparison utility additionally needs NumPy.

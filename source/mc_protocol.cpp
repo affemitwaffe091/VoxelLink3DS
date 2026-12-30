@@ -63,21 +63,33 @@ bool private_numeric_host(const std::string& s){
     return (v>>24)==127||(v>>24)==10||(v>>20)==0xac1||(v>>16)==0xc0a8;
 }
 constexpr const char fixture_status[]="{\"version\":{\"name\":\"Synthetic 26.4.1 fixture\",\"protocol\":779},\"players\":{\"max\":1,\"online\":0},\"description\":{\"text\":\"Loopback test only\"}}";
-bool palette(R&r,unsigned minbits,unsigned maxind,std::vector<uint32_t>& out){
+bool palette(R&r,unsigned minbits,unsigned maxind,std::vector<uint32_t>* out){
     constexpr size_t count=4096;
     uint8_t bits;if(!r.byte(bits)||bits>31)return false;
-    out.resize(count);
-    if(!bits){uint32_t id;if(!r.count(id,0x7fffffff))return false;std::fill(out.begin(),out.end(),id);return true;}
+    if(out)out->resize(count);
+    if(!bits){
+        uint32_t id;if(!r.count(id,0x7fffffff))return false;
+        if(out)std::fill(out->begin(),out->end(),id);
+        return true;
+    }
     std::vector<uint32_t> lookup;
     if(bits<=maxind){bits=uint8_t(std::max<unsigned>(bits,minbits));uint32_t size;
         if(!r.count(size,1u<<bits)||!size)return false;
         lookup.resize(size);for(auto& x:lookup)if(!r.count(x,0x7fffffff))return false;
     }
-    size_t perword=64/bits, words=(count+perword-1)/perword;
+    const size_t perword=64/bits, words=(count+perword-1)/perword;
     if(words>r.left()/8)return false;
+    // A discarded direct palette has no table indexes to validate. For
+    // indirect palettes still inspect every actual value for bounds.
+    if(!out&&lookup.empty())return r.skip(words*8);
     const uint64_t mask=(uint64_t(1)<<bits)-1;
     size_t pos=0;for(size_t i=0;i<words;i++){uint64_t w;if(!r.be(8,w))return false;
-        for(size_t j=0;j<perword&&pos<count;j++,pos++){uint32_t v=uint32_t((w>>(j*bits))&mask);if(!lookup.empty()){if(v>=lookup.size())return false;v=lookup[v];}out[pos]=v;}}
+        for(size_t j=0;j<perword&&pos<count;j++,pos++){
+            uint32_t v=uint32_t((w>>(j*bits))&mask);
+            if(!lookup.empty()){if(v>=lookup.size())return false;v=lookup[v];}
+            if(out)(*out)[pos]=v;
+        }
+    }
     return true;
 }
 bool decode_body(const uint8_t* d,size_t n,int threshold,uint32_t&id,Bytes&payload){
@@ -225,7 +237,8 @@ bool Protocol::decode_join(const Bytes& b){
     R r(b);uint64_t value;bool flag;uint32_t count;std::string name;
     if(!r.be(4,value)||!r.boolean(flag)||!r.count(count,1024))return false;
     for(uint32_t i=0;i<count;i++)if(!r.str(name,512))return false;
-    for(int i=0;i<3;i++)if(!r.count(count,0x7fffffff))return false;
+    uint32_t radius;
+    if(!r.count(count,0x7fffffff)||!r.count(radius,0x7fffffff)||!r.count(count,0x7fffffff))return false;
     for(int i=0;i<3;i++)if(!r.boolean(flag))return false;
     uint32_t dim;if(!r.count(dim,65535)||dim>=dimensions_.size()||!r.str(name,512))return false;
     Dimension d=dimensions_[dim];
@@ -236,7 +249,7 @@ bool Protocol::decode_join(const Bytes& b){
     if(flag&&(!r.str(name,512)||!r.skip(8)))return false;
     bool online,secure;
     if(!r.var(count)||!r.var(count)||!r.boolean(online)||!r.boolean(secure)||!r.done()||online||secure)return false;
-    active_dimension_=d;joined_=true;return true;
+    active_dimension_=d;advertised_radius_=radius;joined_=true;return true;
 }
 namespace {
 int32_t signed_field(uint64_t value,unsigned width){
@@ -329,8 +342,7 @@ bool Protocol::decode_chunk(const Bytes& b){
     R sections(r.d+r.p,n);r.skip(n);
     const size_t num_sections=size_t(active_dimension_.height/16);
     std::vector<std::vector<uint32_t>> states(num_sections);
-    std::vector<uint32_t> biomes;
-    for(size_t i=0;i<num_sections;i++){uint64_t blocks,fluid;if(!sections.be(2,blocks)||blocks>4096||!sections.be(2,fluid)||fluid>4096||!palette(sections,4,8,states[i])||!palette(sections,1,8,biomes))return false;}
+    for(size_t i=0;i<num_sections;i++){uint64_t blocks,fluid;if(!sections.be(2,blocks)||blocks>4096||!sections.be(2,fluid)||fluid>4096||!palette(sections,4,8,&states[i])||!palette(sections,1,8,nullptr))return false;}
     if(!sections.done()||!r.count(k,16384))return false;
     for(uint32_t i=0;i<k;i++)if(!r.skip(3)||!r.count(n,0x7fffffff)||!nbt(r))return false;
     if(!light_data(r,num_sections+2))return false;
@@ -339,7 +351,12 @@ bool Protocol::decode_chunk(const Bytes& b){
     if(x<-1875000||x>1875000||z<-1875000||z>1875000)return false;
     for(size_t i=0;i<num_sections;i++)if(on_section)on_section(x,active_dimension_.min_y/16+int32_t(i),z,states[i].data(),4096);
     sections_received_+=num_sections;
+    if(on_column)on_column(x,z,num_sections);
     return true;
+}
+bool Protocol::set_chunk_batch_rate(float rate){
+    if(!std::isfinite(rate)||rate<0.25f||rate>4.0f)return false;
+    chunk_batch_rate_=rate;return true;
 }
 bool Protocol::handle(uint32_t id,const Bytes& b){
     State entered=phase_;
@@ -389,7 +406,7 @@ bool Protocol::handle(uint32_t id,const Bytes& b){
     }else if(phase_==State::play){
         if(id==33)return fail("server disconnected in play");
         if(id==46||id==63){if(b.size()!=(id==46?8u:4u)||!queue(id==46?28:45,b))return fail("bad play keepalive/ping");}
-        else if(id==12){uint32_t n;if(!r.count(n,4096)||!r.done())return fail("bad batch size");Bytes out;fp(out,4.0f);if(!queue(11,out))return false;}
+        else if(id==12){uint32_t n;if(!r.count(n,4096)||!r.done())return fail("bad batch size");Bytes out;fp(out,chunk_batch_rate_);if(!queue(11,out))return false;}
         else if(id==51){if(!decode_join(b))return fail("invalid join/dimension");}
         else if(id==47){if(!decode_chunk(b))return fail("invalid chunk");}
         else if(id==50){if(!decode_light_update(b))return fail("invalid light update");}

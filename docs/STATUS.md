@@ -1,17 +1,25 @@
-# Development status — v12
+# Development status — v15 / Milestone 4
 
-Clean source snapshot of the v12 pre-alpha implementation, based on private development checkpoint 2bd5b26 (qualification checkpoint 2fb83a3). No released playable Minecraft client is claimed.
+Clean source snapshot of the v15 pre-alpha implementation (source checkpoint afb5029, qualification checkpoint 14cc9e2). No playable public release or actual Minecraft-server compatibility is claimed. Original project code is MIT-licensed.
 
-## Physical New Nintendo 3DS evidence
+## Physical New Nintendo 3DS qualification
 
-- 124 MiB application mode, native 400 × 240, textured float-vertex renderer with bounded asynchronous meshing.
-- Six generated scenes (plains, forest, mountains, caves, buildings and moving entity proxies) achieved approximately 58 submitted FPS after loading; render distance adapted to geometry pressure.
-- A 600.07-second synthetic TCP streaming session completed with 28,008 sections delivered, 9,536 movement messages, 56.14 equivalent submitted FPS, zero frame-start failures and clean exit.
-- Submitted interval median 16.714 ms, p99 33.443 ms, maximum 66.854 ms, average worst 1% 20.469 FPS. These measurements do not establish LCD presentation cadence.
-- Minimum free linear memory 21.71 MiB; geometry allocation reached the 8 MiB cap. Dense scenes and the stream experienced incomplete mesh coverage and reduced render distance. Stable 30 FPS and complete rendering at radius 6–8 are not yet qualified.
+Native 400 × 240, 124 MiB application mode; baseline float renderer remains the ordinary default. Indexed and packed geometry candidates were tested explicitly.
 
-The synthetic server and generated terrain are development fixtures, not a way to connect to genuine servers without account authorization.
+- Equivalent complete plains/entity workloads at fixed radius four: geometry capacity 14,845,896 to 7,793,872 bytes (47.50% reduction) with paired-color indexed rendering.
+- Frozen mixed-material visual test: indexed renderer matched 95,979 of 96,000 RGB pixels against baseline float; both packed variants matched the indexed renderer exactly in this test. This is not a universal bit-identical rendering claim.
+- Fixed radius six, local plains: 676/676 current target sections resolved, 900/900 tour-union sections, 24/24 steady full-visible windows, 58.23 settled submitted FPS.
+- Fixed radius six, generated private TCP streaming: 600.00 seconds completed, 23,568 sections sent, 5,570 movement receipts, 31.55 submitted FPS, worst 1% 14.96 FPS, P99 66.851 ms, no dropped trace rows or frame-start failures. Peak geometry 16 MiB, minimum free linear memory 13.71 MiB. No full-visible windows in the dense stream; final visible resolution 52/358. Complete geometry and stable 30 FPS targets remain unmet.
+- Fixed radius eight, 60-second generated stream: 18.26 submitted FPS, incomplete geometry; not qualified for playable performance.
+- Native touchscreen keyboard opening, digit entry and cancellation physically demonstrated. More advanced gameplay/container interaction remains synthetic host-tested.
+- Raw timing data was independently recomputed. Submitted-frame timing is not physical LCD cadence. Post-test CSV export took about 264 seconds and delayed UI interaction; this needs improvement.
 
-## Outstanding
+## Protocol and authentication
 
-Complete geometry coverage and efficient buffer reuse; physical keyboard qualification; actual vanilla and modded server interoperability; authorized Microsoft/Minecraft account and ownership verification. The default live account transport remains disabled. No project-specific account IDs, tokens, private keys, raw console logs or crash dumps are included.
+Java transport/gameplay development continues using original synthetic fixtures. Live account authorization, ownership verification, actual server compatibility and signed chat are outstanding. Bedrock world and actor adapters have passed host tests; no Bedrock wire transport, live authorization or real-server connection is established. See [Bedrock feasibility](BEDROCK-FEASIBILITY.md).
+
+## Next engineering goals
+
+Improve complete visible geometry coverage, meshing reuse, occlusion and draw cost without silently reducing workload. Measure memory modes and geometry budgets separately; 178 MiB is not qualified for this snapshot. Improve bounded benchmark export and qualify actual gameplay only with appropriate authorization.
+
+Private raw logs, research archives, credentials, device information, crash dumps, proprietary assets and compiled binaries are not included.

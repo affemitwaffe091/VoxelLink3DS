@@ -29,6 +29,13 @@ int main(){
     ItemStack slots[46]{};slots[9]={1,1,true};g.open_container(0,0,46);g.container_snapshot(0,0,slots,46);
     in.inventory_toggle=false;in.touch_pressed=true;in.touch_x=7;in.touch_y=30;assert(!c.update(g,w,0,in).action_failed&&f.events.back()==EventKind::click_slot);
     assert(g.slots()[9].count==1);
+    ItemStack chest[90]{};assert(g.open_container(5,2,90)&&g.container_snapshot(5,2,chest,90));
+    ControlFrame page{};page.touch_pressed=true;page.touch_x=300;page.touch_y=190;
+    c.update(g,w,0,page);assert(c.container_page()==1);
+    c.update(g,w,0,page);assert(c.container_page()==2);
+    c.update(g,w,0,page);assert(c.container_page()==2);
+    page.touch_x=10;c.update(g,w,0,page);assert(c.container_page()==1);
+    assert(g.open_container(6,0,9));page.touch_pressed=false;c.update(g,w,0,page);assert(c.container_page()==0);
     g.reset();assert(!c.update(g,w,0,in).inventory);
     std::puts("PASS explicit mining/cancel/finish, user use, hotbar, inventory touch, no speculative changes");
 }

@@ -7,7 +7,7 @@ ARM := $(DEVKITARM)/bin/arm-none-eabi-
 TOOLS := $(DEVKITPRO)/tools/bin
 NAME := voxellink3ds
 OUT := build/obj
-OBJ := $(patsubst source/%.cpp,$(OUT)/%.o,$(wildcard source/*.cpp)) $(OUT)/vshader.o $(OUT)/atlas_shader.o $(OUT)/compact_shader.o
+OBJ := $(patsubst source/%.cpp,$(OUT)/%.o,$(wildcard source/*.cpp)) $(OUT)/vshader.o $(OUT)/atlas_shader.o $(OUT)/compact_shader.o $(OUT)/paired_color_shader.o $(OUT)/paired_position_shader.o
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 WARN := -Wall -Wextra
 CPPFLAGS := -Iinclude -I$(OUT) -I$(CTRULIB)/include -I$(PORTLIBS)/include -D__3DS__
@@ -37,7 +37,19 @@ $(OUT)/compact_shader.S $(OUT)/compact_shader_shbin.h &: $(OUT)/compact_shader.s
 	cd $(OUT) && $(TOOLS)/bin2s -a 4 -H compact_shader_shbin.h compact_shader.shbin > compact_shader.S
 $(OUT)/compact_shader.o: $(OUT)/compact_shader.S
 	$(ARM)gcc $(ARCH) -c $< -o $@
-$(OUT)/shared_atlas_pica.o: $(OUT)/compact_shader_shbin.h
+$(OUT)/paired_color_shader.shbin: source/paired_color_shader.v.pica | $(OUT)
+	$(TOOLS)/picasso -o $@ $<
+$(OUT)/paired_color_shader.S $(OUT)/paired_color_shader_shbin.h &: $(OUT)/paired_color_shader.shbin
+	cd $(OUT) && $(TOOLS)/bin2s -a 4 -H paired_color_shader_shbin.h paired_color_shader.shbin > paired_color_shader.S
+$(OUT)/paired_color_shader.o: $(OUT)/paired_color_shader.S
+	$(ARM)gcc $(ARCH) -c $< -o $@
+$(OUT)/paired_position_shader.shbin: source/paired_position_shader.v.pica | $(OUT)
+	$(TOOLS)/picasso -o $@ $<
+$(OUT)/paired_position_shader.S $(OUT)/paired_position_shader_shbin.h &: $(OUT)/paired_position_shader.shbin
+	cd $(OUT) && $(TOOLS)/bin2s -a 4 -H paired_position_shader_shbin.h paired_position_shader.shbin > paired_position_shader.S
+$(OUT)/paired_position_shader.o: $(OUT)/paired_position_shader.S
+	$(ARM)gcc $(ARCH) -c $< -o $@
+$(OUT)/shared_atlas_pica.o: $(OUT)/compact_shader_shbin.h $(OUT)/atlas_shader_shbin.h $(OUT)/paired_color_shader_shbin.h $(OUT)/paired_position_shader_shbin.h
 $(OUT)/main.o: CXXFLAGS += -fstack-usage -Werror=stack-usage=16384
 $(OUT)/main.o: $(OUT)/vshader_shbin.h
 $(OUT)/pica_atlas.o: $(OUT)/atlas_shader_shbin.h
@@ -56,7 +68,7 @@ build/$(NAME).cxi: $(NAME).elf $(NAME).smdh build/$(NAME).bnr packaging/app.rsf 
 	python3 tools/check-ordinary-abi.py $(NAME).elf packaging/app.rsf
 	$(MAKEROM) -f ncch -elf $(NAME).elf -rsf packaging/app.rsf -icon $(NAME).smdh -banner build/$(NAME).bnr -o $@
 $(NAME).cia: build/$(NAME).cxi tools/verify-cia.py
-	$(MAKEROM) -f cia -ver 12 -content $<:0:0x2 -o $@
+	$(MAKEROM) -f cia -ver 15 -content $<:0:0x2 -o $@
 	python3 tools/verify-cia.py $@
 cia: $(NAME).cia $(NAME).3dsx
 host-test:

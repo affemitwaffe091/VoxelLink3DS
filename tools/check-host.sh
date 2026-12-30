@@ -92,3 +92,8 @@ $CXX $CXXFLAGS tests/mesh_empty_test.cpp source/world.cpp source/mesh.cpp source
 build/host/mesh_empty
 $CXX $CXXFLAGS tests/terrain_client_test.cpp source/wire.cpp source/mc_protocol.cpp source/client_session.cpp source/app_endpoint.cpp source/gameplay.cpp source/gameplay_wire.cpp source/world.cpp source/mods.cpp -lz -pthread -o build/host/terrain_client
 python3 tests/mc_terrain_fixture.py --host-client build/host/terrain_client --radius 4 --duration 10
+
+$CXX $CXXFLAGS tests/bedrock_adapter_test.cpp source/bedrock_adapter.cpp source/world.cpp source/mesh.cpp -o build/host/bedrock_adapter
+build/host/bedrock_adapter
+$CXX $CXXFLAGS tests/bedrock_actors_test.cpp source/bedrock_actors.cpp source/gameplay.cpp -o build/host/bedrock_actors
+build/host/bedrock_actors

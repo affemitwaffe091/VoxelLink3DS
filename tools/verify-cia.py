@@ -12,7 +12,7 @@ assert at+tmd<=len(b)
 sig=int.from_bytes(b[at:at+4],'big'); offsets={0x10000:0x240,0x10001:0x140,0x10002:0x80,0x10003:0x240,0x10004:0x140,0x10005:0x80}
 body=at+offsets[sig]
 assert int.from_bytes(b[body+0x4c:body+0x54],'big')==0x000400000a3e7d00
-assert int.from_bytes(b[body+0x9c:body+0x9e],'big')==12
+assert int.from_bytes(b[body+0x9c:body+0x9e],'big')==15
 assert int.from_bytes(b[body+0x9e:body+0xa0],'big')==1
 ct=at+align(tmd)
 assert ct+content<=len(b)

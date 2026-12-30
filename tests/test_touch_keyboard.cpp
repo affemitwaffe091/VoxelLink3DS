@@ -5,8 +5,10 @@ using namespace mc;
 int main(){
     TouchKeyboard k;
     assert(!k.open(KeyboardPurpose::endpoint,"bad address"));
-    assert(k.open(KeyboardPurpose::endpoint,"192.168.1.1"));
-    assert(k.touch(96,180)); // SYMBOL
+    assert(k.open(KeyboardPurpose::endpoint,"192.168.1.1"));auto rev=k.revision();
+    assert(!k.touch(-1,80)&&k.revision()==rev);
+    auto previous=k.console();assert(k.console()==previous&&k.revision()==rev);
+    assert(k.touch(96,180)&&k.revision()!=rev); // SYMBOL
     assert(k.touch(6*32+4,106)); // :
     assert(!k.touch(32+4,80)); // @ invalid endpoint
     assert(k.text()=="192.168.1.1:");
@@ -29,6 +31,15 @@ int main(){
     Gameplay g;assert(gameplay_hud(g,{}).find("HP ?")!=std::string::npos);
     assert(gameplay_hud(g,{true,18.5f,15,2.f}).find("HP 18.5")!=std::string::npos);
     assert(open_chat_keyboard(g)==ChatKeyboardResult::unavailable);
+    UiEdgeLatch latch;UiEdge edge{};
+    assert(!latch.capture(10,4,{2,2,0,0,false}));
+    assert(latch.capture(10,4,{6,7,17,28,true}));
+    assert(!latch.capture(20,4,{4,4,0,0,false})&&latch.coalesced()==1);
+    assert(latch.take(50,edge)&&edge.down==4&&edge.held==7&&edge.touched&&edge.x==17&&edge.y==28);
+    assert(!latch.take(51,edge));
+    assert(latch.capture(100,4,{4,4,0,0,false})&&!latch.take(201,edge)&&latch.expired()==1);
+    assert(latch.capture(210,4,{4,4,0,0,false}));latch.clear();assert(!latch.take(211,edge));
+    std::puts("PASS UI edge expiry and immutable key/touch snapshots");
     std::puts("PASS applet-free endpoint and chat keyboard, bounded ASCII input, touch and console geometry, server vitals HUD");
     return 0;
 }

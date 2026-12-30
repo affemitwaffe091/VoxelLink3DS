@@ -1,6 +1,6 @@
 # Provenance and license status
 
-The v12 snapshot is an independently developed C/C++ and Python implementation. The historical initial scaffold was based on an installed devkitPro simple-triangle example; the current main build and flat-transform shader were rewritten during integration. Internal development history is not included in this public snapshot.
+The v15 snapshot is an independently developed C/C++ and Python implementation. The historical initial scaffold was based on an installed devkitPro simple-triangle example; the current main build and flat-transform shader were rewritten during integration. Internal development history is not included in this public snapshot.
 
 The project uses separately installed devkitARM, libctru, Citro3D and zlib. Optional tests use libcurl, OpenSSL, Python cryptography and devkitPro tools. CIA packaging requires separately installed makerom and bannertool. Each dependency retains its own upstream license; this repository does not redistribute those toolchains or libraries. Review the applicable upstream terms before redistributing any compiled binaries.
 

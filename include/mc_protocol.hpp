@@ -39,11 +39,15 @@ public:
     std::function<void(State,uint32_t,const Bytes&)> on_packet;
     std::function<void(int32_t,int32_t,int32_t,const uint32_t*,size_t)> on_section;
     std::function<void(int32_t,int32_t)> on_forget;
+    std::function<void(int32_t,int32_t,size_t)> on_column;
     std::function<void(int32_t,int32_t,int32_t,uint32_t)> on_block;
     std::function<void(bool)> on_world_reset;
     std::function<void(const std::string&,const std::vector<std::string>&)> on_registry;
     std::function<bool(const std::string&,const std::vector<std::string>&)> validate_registry;
     size_t sections_received() const { return sections_received_; }
+    unsigned advertised_radius()const{return advertised_radius_;}
+    bool set_chunk_batch_rate(float chunks_per_tick);
+    unsigned sections_per_column()const{return unsigned(active_dimension_.height/16); }
     size_t light_updates() const {return light_updates_;}
 private:
     friend class SocketSession;
@@ -61,6 +65,8 @@ private:
     std::vector<Dimension> dimensions_;
     Dimension active_dimension_{};
     bool joined_=false;
+    unsigned advertised_radius_=0;
+    float chunk_batch_rate_=4.0f;
 #ifdef VOXELLINK_TRANSPORT_CRYPTO
     Crypto779 crypto_;
     bool encrypted_=false;

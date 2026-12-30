@@ -1,6 +1,7 @@
 #include "mc_protocol.hpp"
 #include <cassert>
 #include <cstdio>
+#include <limits>
 using namespace mc;
 static void be(Bytes& b,uint64_t v,unsigned n){while(n)b.push_back(uint8_t(v>>(8*--n)));}
 static void packet(Protocol&p,uint32_t id,const Bytes& b){auto a=frame(id,b);assert(p.feed(a.data(),a.size()));}
@@ -39,5 +40,25 @@ int main(){
     Protocol badlight;setup(badlight);
     lighting[3]=16; // dimension 2 sections + 2 boundary layers: bit 4 invalid
     auto bad=frame(50,lighting);assert(!badlight.feed(bad.data(),bad.size())&&badlight.light_updates()==0);
+    Protocol rate;setup(rate);rate.take_outbound();
+    assert(!rate.set_chunk_batch_rate(0)&&!rate.set_chunk_batch_rate(5)&&!rate.set_chunk_batch_rate(std::numeric_limits<float>::quiet_NaN()));
+    assert(rate.set_chunk_batch_rate(.5f));packet(rate,12,Bytes{1});
+    assert(rate.take_outbound()==frame(11,Bytes{0x3f,0,0,0}));
+    auto with_biome=[](uint8_t bits,bool malformed){
+        Bytes sections{0,0,0,0,0,0}; // section counters and singleton air
+        sections.push_back(bits);
+        if(bits<=8){sections.push_back(1);sections.push_back(1);} // only biome id1
+        const size_t words=(4096+64/bits-1)/(64/bits);
+        for(size_t i=0;i<words;++i)be(sections,(i==0&&malformed)?1:0,8);
+        sections.insert(sections.end(),{0,0,0,0,0,0,0,1}); // second singleton section
+        Bytes chunk(8,0);put_var(chunk,0);put_var(chunk,uint32_t(sections.size()));chunk.insert(chunk.end(),sections.begin(),sections.end());
+        chunk.insert(chunk.end(),7,0);return chunk;
+    };
+    for(uint8_t bits:{1,9}){
+        Protocol biome;setup(biome);unsigned published=0;biome.on_section=[&](int32_t,int32_t,int32_t,const uint32_t* values,size_t n){assert(n==4096&&values[0]==0);++published;};
+        packet(biome,47,with_biome(bits,false));assert(published==2);
+    }
+    Protocol invalid_biome;setup(invalid_biome);invalid_biome.on_section=[](int32_t,int32_t,int32_t,const uint32_t*,size_t){assert(false);};
+    auto wrong=frame(47,with_biome(1,true));assert(!invalid_biome.feed(wrong.data(),wrong.size()));
     std::puts("bounded update/unload/respawn/reconfig and 8+8+4 packet drain PASS");
 }

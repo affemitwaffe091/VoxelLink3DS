@@ -1,0 +1,30 @@
+; Independent all-GPU_FLOAT vertex path, two exact color-byte pairs.
+.fvec projection[4]
+.constf c(1.0,0.00390625,256.0,0.00392156862745)
+.out pos position
+.out col color
+.out uv texcoord0
+.alias xyz v0
+.alias encoded v1
+.alias texuv v2
+.proc main
+ mov r0.xyz, xyz
+ mov r0.w,c.xxxx
+ dp4 pos.x,projection[0],r0
+ dp4 pos.y,projection[1],r0
+ dp4 pos.z,projection[2],r0
+ dp4 pos.w,projection[3],r0
+ ; Decode two integers (0..65535): high=floor(pair/256),
+ ; low=pair - 256*high. Power-of-two math avoids integer precision loss.
+ mul r1.xy,c.yyyy,encoded
+ flr r2.xy,r1
+ mul r3.xy,c.zzzz,r2
+ add r4.xy,encoded,-r3
+ mov r5.x,r2.xxxx
+ mov r5.y,r4.xxxx
+ mov r5.z,r2.yyyy
+ mov r5.w,r4.yyyy
+ mul col,c.wwww,r5
+ mov uv,texuv
+ end
+.end

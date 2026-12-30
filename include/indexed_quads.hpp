@@ -1,0 +1,27 @@
+#pragma once
+#include "compact_atlas.hpp"
+#include <array>
+namespace mc {
+// The CPU mesher emits six corners per quad. Preserve triangle winding and
+// every per-corner attribute exactly using four source vertices plus one
+// shared standard index pattern. No cross-quad welding or lossy quantization.
+constexpr std::size_t indexed_quad_count_limit=48000/6;
+constexpr std::size_t shared_quad_index_bytes=indexed_quad_count_limit*6*sizeof(std::uint16_t);
+bool index_quad(const CompactVertex* six,std::array<CompactVertex,4>& four) noexcept;
+bool can_index_quads(const CompactMesh&) noexcept;
+bool fill_shared_quad_indices(std::uint16_t* out,std::size_t count) noexcept;
+// Exact 16-bit integers in GPU_FLOAT, preserve RGBA byte values. Shader
+// normalizes unpacked color after exact integer reconstruction.
+struct PairedColorVertex {float x,y,z,rg,ba,u,v;};
+static_assert(sizeof(PairedColorVertex)==28&&offsetof(PairedColorVertex,rg)==12&&offsetof(PairedColorVertex,u)==20,"paired GPU_FLOAT ABI");
+PairedColorVertex pair_color_vertex(CompactVertex) noexcept;
+// XY pair of sixteenth-block integers, exact through PICA fp24 input.
+// Negative sentinel encodes y=256 without exceeding exact integer range.
+struct PairedPositionVertex {float xy,z,rg,ba,u,v;};
+static_assert(sizeof(PairedPositionVertex)==24&&offsetof(PairedPositionVertex,rg)==8&&offsetof(PairedPositionVertex,u)==16,"paired position GPU_FLOAT ABI");
+bool pair_position_vertex(CompactVertex,PairedPositionVertex&) noexcept;
+// CPU source remains six-corner mesh; GPU allocation is four float verts.
+constexpr std::size_t indexed_float_bytes(std::size_t source_vertices) noexcept{
+ return source_vertices/6*4*sizeof(TexturedVertex);
+}
+}

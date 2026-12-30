@@ -22,22 +22,40 @@ bool Section::assign(const BlockState* states,std::size_t count) {
     if(std::all_of(states,states+count,[&](BlockState v){return v==next.uniform_;})) {
         *this=std::move(next); return true;
     }
-    // Sort only a bounded section's state array. Fresh vectors ensure accounting
-    // remains correct after replacing a broad palette with a narrow palette.
-    std::vector<BlockState> unique(states,states+count);
-    std::sort(unique.begin(),unique.end());
-    unique.erase(std::unique(unique.begin(),unique.end()),unique.end());
+    // Most natural sections have few distinct states. Collect up to sixteen
+    // sorted IDs without allocating/sorting 4096 elements, then fall back to
+    // the original general path for wider palettes. Preserve identical ordering.
+    std::array<BlockState,16> small{};
+    size_t small_size=1;small[0]=states[0];BlockState last=states[0];
+    bool small_fit=true;
+    for(size_t i=1;i<count;++i){
+        auto v=states[i];if(v==last)continue;last=v;
+        auto at=std::lower_bound(small.begin(),small.begin()+small_size,v);
+        if(at!=small.begin()+small_size&&*at==v)continue;
+        if(small_size==small.size()){small_fit=false;break;}
+        std::move_backward(at,small.begin()+small_size,small.begin()+small_size+1);
+        *at=v;++small_size;
+    }
+    std::vector<BlockState> wide;
+    const BlockState* first=small.data();size_t unique_size=small_size;
+    if(!small_fit){
+        wide.assign(states,states+count);std::sort(wide.begin(),wide.end());
+        wide.erase(std::unique(wide.begin(),wide.end()),wide.end());
+        first=wide.data();unique_size=wide.size();
+    }
     unsigned bits=1;
-    while((std::size_t(1)<<bits)<unique.size()) ++bits;
+    while((std::size_t(1)<<bits)<unique_size) ++bits;
     std::size_t words=(count*bits+31)/32;
-    if(words*sizeof(std::uint32_t)+unique.size()*sizeof(BlockState)>=count*sizeof(BlockState)){
+    if(words*sizeof(std::uint32_t)+unique_size*sizeof(BlockState)>=count*sizeof(BlockState)){
         next.bits_=32; next.data_.assign(states,states+count);
     } else {
         next.bits_=bits;
-        next.palette_.assign(unique.begin(),unique.end());
+        next.palette_.assign(first,first+unique_size);
         next.data_.assign(words,0);
+        std::uint32_t idx=static_cast<std::uint32_t>(std::lower_bound(first,first+unique_size,states[0])-first);
+        last=states[0];
         for(std::size_t i=0;i<count;++i){
-            const auto idx=static_cast<std::uint32_t>(std::lower_bound(unique.begin(),unique.end(),states[i])-unique.begin());
+            if(states[i]!=last){last=states[i];idx=static_cast<std::uint32_t>(std::lower_bound(first,first+unique_size,last)-first);}
             const std::size_t bit=i*bits, w=bit>>5;
             const unsigned shift=static_cast<unsigned>(bit&31);
             next.data_[w] |= idx<<shift;
