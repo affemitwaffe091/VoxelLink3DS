@@ -1,6 +1,7 @@
 #include "mc_protocol.hpp"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <cstring>
 #include <zlib.h>
 #include <cerrno>
@@ -32,6 +33,12 @@ struct R {
     bool str(std::string& s,uint32_t limit=32767){uint32_t k;if(!count(k,limit)||k>left())return false;s.assign(reinterpret_cast<const char*>(d+p),k);p+=k;return true;}
     bool nbtstr(std::string& s){uint64_t k;if(!be(2,k)||k>left())return false;s.assign(reinterpret_cast<const char*>(d+p),size_t(k));p+=size_t(k);return true;}
     bool boolean(bool& val){uint8_t x;if(!byte(x)||x>1)return false;val=x!=0;return true;}
+    template<class T> bool floating(T& v){
+        static_assert(sizeof(T)==4||sizeof(T)==8,"floating wire width");
+        uint64_t u;if(!be(sizeof(T),u))return false;
+        if constexpr(sizeof(T)==4){uint32_t x=uint32_t(u);std::memcpy(&v,&x,4);}else std::memcpy(&v,&u,8);
+        return std::isfinite(v);
+    }
     bool done()const{return p==n;}
 };
 void be(Bytes& b,uint64_t v,unsigned k){for(unsigned i=k;i>0;--i)b.push_back(uint8_t(v>>(8*(i-1))));}
@@ -54,6 +61,12 @@ bool nbt_payload(R& r,uint8_t t,unsigned depth,size_t& budget,int32_t* min_y=nul
     return false;
 }
 bool nbt(R&r,int32_t*min_y=nullptr,int32_t*height=nullptr){uint8_t tag;if(!r.byte(tag)||tag>12)return false;if(tag==0)return true;size_t budget=131072;return nbt_payload(r,tag,0,budget,min_y,height);}
+bool identifier(const std::string& s){
+    auto sep=s.find(':');if(sep==std::string::npos||sep==0||sep+1>=s.size())return false;
+    for(size_t i=0;i<s.size();++i){char c=s[i];if(i==sep)continue;
+        if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||(i>sep&&c=='/')))return false;
+    }return true;
+}
 bool valid_name(const std::string&s){if(s.empty()||s.size()>16)return false;for(unsigned char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'))return false;return true;}
 bool local_host(const std::string&s){return s=="127.0.0.1"||s=="localhost";}
 bool private_numeric_host(const std::string& s){
@@ -63,8 +76,7 @@ bool private_numeric_host(const std::string& s){
     return (v>>24)==127||(v>>24)==10||(v>>20)==0xac1||(v>>16)==0xc0a8;
 }
 constexpr const char fixture_status[]="{\"version\":{\"name\":\"Synthetic 26.4.1 fixture\",\"protocol\":779},\"players\":{\"max\":1,\"online\":0},\"description\":{\"text\":\"Loopback test only\"}}";
-bool palette(R&r,unsigned minbits,unsigned maxind,std::vector<uint32_t>* out){
-    constexpr size_t count=4096;
+bool palette(R&r,unsigned minbits,unsigned maxind,size_t count,std::vector<uint32_t>* out){
     uint8_t bits;if(!r.byte(bits)||bits>31)return false;
     if(out)out->resize(count);
     if(!bits){
@@ -115,7 +127,7 @@ bool Protocol::fail(const char*msg){phase_=State::failed;error_=msg;tx_.clear();
     crypto_=Crypto779{};encrypted_=false;
 #endif
     return false;}
-void Protocol::close(){phase_=State::closed;rx_.clear();tx_.clear();
+void Protocol::close(){phase_=State::closed;rx_.clear();tx_.clear();registry_tags_.clear();enabled_features_.clear();
 #ifdef VOXELLINK_TRANSPORT_CRYPTO
     crypto_=Crypto779{};encrypted_=false;
 #endif
@@ -230,26 +242,71 @@ bool Protocol::decode_registry(const Bytes& b){
     if(!r.done())return false;
     if(validate_registry&&!validate_registry(registry,names))return false;
     if(registry=="minecraft:dimension_type")dimensions_=std::move(dims);
+    if(registry=="minecraft:world_clock"){world_clock_count_=count;world_metadata_.clock_updates.clear();}
     if(on_registry)on_registry(registry,names);
     return true;
+}
+bool Protocol::decode_features(const Bytes& b){
+    R r(b);uint32_t count;if(!r.count(count,1024))return false;
+    std::vector<std::string> features;features.reserve(count);
+    size_t names=0;std::set<std::string> seen;
+    for(uint32_t i=0;i<count;++i){std::string id;
+        if(!r.str(id,512)||!identifier(id)||!seen.insert(id).second)return false;
+        names+=id.size();if(names>128*1024)return false;
+        features.push_back(std::move(id));
+    }if(!r.done())return false;
+    enabled_features_.swap(features);return true;
+}
+bool Protocol::decode_tags(const Bytes& b){
+    R r(b);uint32_t registries,count,n,entry;size_t names=0,tags=0,entries=0;
+    if(!r.count(registries,128))return false;
+    RegistryTags779 next;
+    for(uint32_t i=0;i<registries;++i){
+        std::string registry;if(!r.str(registry,512)||!identifier(registry)||!r.count(count,32768)||next.count(registry))return false;
+        names+=registry.size();tags+=count;if(tags>32768||names>512*1024)return false;
+        auto& table=next[registry];
+        for(uint32_t j=0;j<count;++j){
+            std::string tag;if(!r.str(tag,512)||!identifier(tag)||!r.count(n,65536)||table.count(tag))return false;
+            names+=tag.size();entries+=n;if(entries>262144||names>512*1024)return false;
+            auto& ids=table[tag];ids.reserve(n);
+            for(uint32_t k=0;k<n;++k){if(!r.count(entry,0x7fffffffu))return false;ids.push_back(entry);}
+        }
+    }if(!r.done())return false;
+    // Exact server registry ordinal memberships. No local static registry
+    // equivalence is inferred, and tags never enable unimplemented behavior.
+    // A packet replaces each mentioned registry's tags; an omitted registry
+    // remains unchanged. Validate aggregate bounds before committing any.
+    size_t registry_count=next.size();
+    for(const auto& old:registry_tags_)if(!next.count(old.first)){
+        ++registry_count;names+=old.first.size();tags+=old.second.size();
+        for(const auto& row:old.second){names+=row.first.size();entries+=row.second.size();}
+    }
+    if(registry_count>128||tags>32768||entries>262144||names>512*1024)return false;
+    for(auto& row:next)registry_tags_.insert_or_assign(row.first,std::move(row.second));
+    ++tags_revision_;return true;
 }
 bool Protocol::decode_join(const Bytes& b){
     R r(b);uint64_t value;bool flag;uint32_t count;std::string name;
     if(!r.be(4,value)||!r.boolean(flag)||!r.count(count,1024))return false;
     for(uint32_t i=0;i<count;i++)if(!r.str(name,512))return false;
     uint32_t radius;
-    if(!r.count(count,0x7fffffff)||!r.count(radius,0x7fffffff)||!r.count(count,0x7fffffff))return false;
+    uint32_t simulation;
+    if(!r.count(count,0x7fffffff)||!r.count(radius,0x7fffffff)||!r.count(simulation,0x7fffffff))return false;
     for(int i=0;i<3;i++)if(!r.boolean(flag))return false;
     uint32_t dim;if(!r.count(dim,65535)||dim>=dimensions_.size()||!r.str(name,512))return false;
     Dimension d=dimensions_[dim];
+    std::string dimension_name=name;
     if(d.min_y%16||d.height<=0||d.height%16||d.height>1024||d.min_y<-4096||d.min_y>4096)return false;
     // Remaining CommonPlayerSpawnInfo fields 779: game type, previous optional VarInt,
     // flat flag, optional death location, portal cooldown, sea level, online/secure-chat flags.
-    if(!r.count(count,4)||!r.count(count,5)||!r.boolean(flag)||!r.boolean(flag))return false;
+    uint32_t game_mode;
+    if(!r.count(game_mode,4)||!r.count(count,5)||!r.boolean(flag)||!r.boolean(flag))return false;
     if(flag&&(!r.str(name,512)||!r.skip(8)))return false;
     bool online,secure;
     if(!r.var(count)||!r.var(count)||!r.boolean(online)||!r.boolean(secure)||!r.done()||online||secure)return false;
-    active_dimension_=d;advertised_radius_=radius;joined_=true;return true;
+    active_dimension_=d;dimension_name_=std::move(dimension_name);advertised_radius_=radius;joined_=true;
+    world_metadata_={};world_metadata_.game_mode_known=true;world_metadata_.game_mode=uint8_t(game_mode);
+    world_metadata_.simulation_known=true;world_metadata_.simulation_distance=simulation;return true;
 }
 namespace {
 int32_t signed_field(uint64_t value,unsigned width){
@@ -295,17 +352,77 @@ bool Protocol::decode_respawn(const Bytes& b){
     R r(b);uint32_t dim,n;std::string name;bool flag;
     if(!r.count(dim,65535)||dim>=dimensions_.size()||!r.str(name,512))return false;
     Dimension d=dimensions_[dim];
+    std::string dimension_name=name;
     if(d.min_y%16||d.height<=0||d.height%16||d.height>1024||d.min_y<-4096||d.min_y>4096)return false;
-    if(!r.count(n,4)||!r.count(n,5)||!r.boolean(flag)||!r.boolean(flag))return false;
+    uint32_t game_mode;
+    if(!r.count(game_mode,4)||!r.count(n,5)||!r.boolean(flag)||!r.boolean(flag))return false;
     if(flag&&(!r.str(name,512)||!r.skip(8)))return false;
-    uint8_t keep;if(!r.var(n)||!r.var(n)||!r.byte(keep)||keep!=0||!r.done())return false;
-    // Only no-retained-player-data transitions are implemented. Require a new teleport before movement.
-    if(on_world_reset)on_world_reset(false);
-    active_dimension_=d;return true;
+    uint8_t keep;if(!r.var(n)||!r.var(n)||!r.byte(keep)||(keep&~3u)||!r.done())return false;
+    active_dimension_=d;dimension_name_=std::move(dimension_name);
+    auto difficulty=world_metadata_.difficulty;auto difficulty_known=world_metadata_.difficulty_known;auto locked=world_metadata_.difficulty_locked;
+    auto simulation=world_metadata_.simulation_distance;auto simulation_known=world_metadata_.simulation_known;
+    world_metadata_={};world_metadata_.difficulty=difficulty;world_metadata_.difficulty_known=difficulty_known;world_metadata_.difficulty_locked=locked;
+    world_metadata_.simulation_distance=simulation;world_metadata_.simulation_known=simulation_known;world_metadata_.game_mode=uint8_t(game_mode);world_metadata_.game_mode_known=true;
+    if(on_respawn)on_respawn(keep);
+    else if(on_world_reset)on_world_reset(false);
+    return true;
+}
+bool Protocol::decode_world_metadata(uint32_t id,const Bytes& b){
+    if(!joined_)return false;
+    R r(b);uint32_t n=0,k=0;uint64_t w=0;
+    auto& m=world_metadata_;
+    if(id==11){bool locked;if(!r.count(n,3)||!r.boolean(locked)||!r.done())return false;
+        m.difficulty=uint8_t(n);m.difficulty_known=true;m.difficulty_locked=locked;return true;
+    }
+    if(id==40){uint8_t event;float v;if(!r.byte(event)||event>13||!r.floating(v)||!r.done())return false;
+        if(event==1||event==2){m.raining_known=true;m.raining=event==1;}
+        else if(event==3){if(v<0||v>3||std::floor(v)!=v)return false;m.game_mode_known=true;m.game_mode=uint8_t(v);}
+        else if(event==7||event==8){if(v<0||v>1)return false;if(event==7){m.rain_known=true;m.rain_level=v;}else{m.thunder_known=true;m.thunder_level=v;}}
+        // Other known events are observed via on_packet; UI effects remain optional.
+        return true;
+    }
+    if(id==97){if(!r.var(n)||!r.var(k)||!r.done())return false;
+        int32_t x=signed_field(n,32),z=signed_field(k,32);
+        if(x<-1875000||x>1875000||z<-1875000||z>1875000)return false;
+        m.center_x=x;m.center_z=z;m.center_known=true;return true;
+    }
+    if(id==98||id==114){if(!r.count(n,0x7fffffffu)||!r.done())return false;
+        if(id==98)advertised_radius_=n;else{m.simulation_distance=n;m.simulation_known=true;}return true;
+    }
+    if(id==100){std::string dim;float yaw,pitch;
+        if(!r.str(dim,512)||dim.empty()||!r.be(8,w)||!r.floating(yaw)||!r.floating(pitch)||!r.done())return false;
+        m.spawn_dimension=std::move(dim);m.spawn_x=signed_field(w>>38,26);m.spawn_z=signed_field(w>>12,26);m.spawn_y=signed_field(w,12);
+        m.spawn_yaw=yaw;m.spawn_pitch=pitch;m.spawn_known=true;return true;
+    }
+    if(id==116){if(!r.be(8,w)||!r.count(n,1024)||n>world_clock_count_)return false;
+        std::vector<WorldClock779> updates;updates.reserve(n);
+        for(uint32_t i=0;i<n;++i){WorldClock779 v;uint64_t ticks;
+            if(!r.count(v.id,0x7fffffffu)||v.id>=world_clock_count_||!varlong(r,ticks)||!r.floating(v.partial_tick)||!r.floating(v.rate))return false;
+            std::memcpy(&v.ticks,&ticks,8);if(std::any_of(updates.begin(),updates.end(),[&](const WorldClock779& x){return x.id==v.id;}))return false;
+            updates.push_back(v);
+        }if(!r.done())return false;
+        // Update is a map of changed clock values. Keep previous unmentioned clocks.
+        auto next=m.clock_updates;for(auto v:updates){auto it=std::find_if(next.begin(),next.end(),[&](const WorldClock779& x){return x.id==v.id;});
+            if(it==next.end()){if(next.size()>=1024)return false;next.push_back(v);}else *it=v;}
+        m.clock_updates.swap(next);std::memcpy(&m.game_time,&w,8);m.time_known=true;return true;
+    }
+    auto next=m.border;
+    auto center=[&](){return r.floating(next.x)&&r.floating(next.z)&&std::abs(next.x)<=30000000&&std::abs(next.z)<=30000000;};
+    auto size=[&](double& value){return r.floating(value)&&value>=0&&value<=60000000;};
+    auto duration=[&](){return varlong(r,next.lerp_ms)&&next.lerp_ms<=uint64_t(INT64_MAX);};
+    if(id==45||id==91){if(!center())return false;next.center_known=true;}
+    if(id==45||id==92){if(!size(next.old_size)||!size(next.new_size)||!duration())return false;next.size_known=true;}
+    if(id==93){if(!size(next.new_size))return false;next.old_size=next.new_size;next.lerp_ms=0;next.size_known=true;}
+    if(id==45){if(!r.count(next.absolute_max,0x7fffffffu)||!r.count(next.warning_blocks,0x7fffffffu)||!r.count(next.warning_seconds,0x7fffffffu))return false;
+        next.limits_known=next.warning_blocks_known=next.warning_time_known=true;}
+    if(id==94){if(!r.count(next.warning_seconds,0x7fffffffu))return false;next.warning_time_known=true;}
+    if(id==95){if(!r.count(next.warning_blocks,0x7fffffffu))return false;next.warning_blocks_known=true;}
+    if(!r.done())return false;
+    m.border=next;return true;
 }
 // Bit masks are byte arrays in 779, with low-order bit first. Validate
 // section range, disjoint empty/data masks and exact 2048-byte arrays.
-static bool light_data(R& r,size_t sections){
+static bool light_data(R& r,size_t sections,std::vector<SectionLightPatch>& out){
     uint32_t n=0,k=0;uint8_t v=0;
     std::array<std::vector<uint8_t>,4> masks;
     for(auto& mask:masks){
@@ -316,22 +433,84 @@ static bool light_data(R& r,size_t sections){
             mask[i]=v;
         }
     }
-    for(size_t i=0;i<2;++i){
+    std::vector<SectionLightPatch> next(sections);
+    for(size_t channel=0;channel<2;++channel){
+        auto bit=[&](size_t mask,size_t i){return i/8<masks[mask].size()&&(masks[mask][i/8]&(1u<<(i%8)));};
         size_t expected=0;
-        for(size_t j=0;j<masks[i].size();++j){
-            v=masks[i][j];if(j<masks[i+2].size()&&(v&masks[i+2][j]))return false;
-            while(v){++expected;v=uint8_t(v&(v-1));}
+        for(size_t i=0;i<sections;++i){
+            bool data=bit(channel,i),zero=bit(channel+2,i);
+            if(data&&zero)return false;
+            auto& plane=channel==0?next[i].sky:next[i].block;
+            if(data){plane.kind=LightKind::data;++expected;}
+            if(zero)plane.kind=LightKind::zero;
         }
         if(!r.count(k,uint32_t(sections))||k!=expected)return false;
-        for(uint32_t j=0;j<k;++j)if(!r.count(n,2048)||n!=2048||!r.skip(n))return false;
+        for(size_t i=0;i<sections;++i){
+            auto& plane=channel==0?next[i].sky:next[i].block;
+            if(plane.kind!=LightKind::data)continue;
+            if(!r.count(n,2048)||n!=2048||n>r.left())return false;
+            plane.bytes.assign(r.d+r.p,r.d+r.p+n);
+            if(!r.skip(n))return false;
+        }
     }
-    return true;
+    out.swap(next);return true;
 }
 bool Protocol::decode_light_update(const Bytes& b){
     if(!joined_)return false;
-    R r(b);uint32_t x,z;
-    if(!r.var(x)||!r.var(z)||!light_data(r,size_t(active_dimension_.height/16)+2)||!r.done())return false;
+    R r(b);uint32_t x,z;std::vector<SectionLightPatch> lighting;
+    if(!r.var(x)||!r.var(z)||!light_data(r,size_t(active_dimension_.height/16)+2,lighting)||!r.done())return false;
+    int32_t sx,sz;std::memcpy(&sx,&x,4);std::memcpy(&sz,&z,4);
+    if(sx<-1875000||sx>1875000||sz<-1875000||sz>1875000)return false;
+    if(on_light)on_light(sx,sz,min_section_y()-1,lighting);
     ++light_updates_;return true;
+}
+// Both 779 optional chunk compound and required incremental compound use
+// unnamed NBT wire tags. End tag0 means absent only in the chunk form.
+static bool block_entity_tag(R& r, BlockEntity779& entity, bool optional, size_t& remaining_budget){
+    if(!r.left()||(r.d[r.p]!=10&&(!optional||r.d[r.p]!=0)))return false;
+    size_t start=r.p;if(!nbt(r))return false;
+    if(r.d[start]==0)return true;
+    const size_t length=r.p-start;
+    if(length>65536||length>remaining_budget){entity.tag_retained=false;return true;}
+    entity.tag.assign(r.d+start,r.d+r.p);remaining_budget-=length;return true;
+}
+bool Protocol::decode_block_entity_update(const Bytes& b){
+    if(!joined_)return false;
+    R r(b);uint64_t packed;BlockEntity779 record;size_t budget=65536;
+    if(!r.be(8,packed)||!r.count(record.type,0x7fffffffu)||!block_entity_tag(r,record,false,budget)||!r.done())return false;
+    record.x=signed_field(packed>>38,26);record.y=signed_field(packed,12);record.z=signed_field(packed>>12,26);
+    if(record.x<-30000000||record.x>30000000||record.z<-30000000||record.z>30000000||
+       record.y<active_dimension_.min_y||record.y>=active_dimension_.min_y+active_dimension_.height)return false;
+    if(on_block_entity)on_block_entity(record);
+    return true;
+}
+// 26.4.1 wire biomes use Strategy.createForBiomes: 16x16x16 cells,
+// indirect palette widths 1..8 (unlike the separate 4x4x4 noise-biome
+// strategy). Singleton containers hid the previous wire alignment defect.
+static bool decode_biome_section(R& r,SectionBiomes& values,std::vector<uint32_t>& scratch){
+    return palette(r,1,8,SECTION_VOLUME,&scratch)&&values.assign(scratch.data(),scratch.size());
+}
+bool Protocol::decode_biome_update(const Bytes& b){
+    if(!joined_)return false;
+    R r(b);uint32_t count,n;const size_t sections=size_t(active_dimension_.height/16);
+    if(!r.count(count,1024))return false;
+    struct Column {int32_t x,z;std::vector<SectionBiomes> values;};
+    std::vector<Column> columns;columns.reserve(count);std::set<std::pair<int32_t,int32_t>> seen;
+    size_t staged=0;constexpr size_t stage_budget=4u*1024u*1024u;std::vector<uint32_t> scratch;
+    for(uint32_t i=0;i<count;++i){
+        uint64_t packed;if(!r.be(8,packed)||!r.count(n,max_frame)||n>r.left())return false;
+        int32_t x=signed_field(packed,32),z=signed_field(packed>>32,32);
+        if(x<-1875000||x>1875000||z<-1875000||z>1875000||!seen.emplace(x,z).second)return false;
+        R payload(r.d+r.p,n);r.skip(n);Column col{x,z,{}};col.values.resize(sections);
+        for(auto& values:col.values){
+            if(!decode_biome_section(payload,values,scratch))return false;
+            const size_t cost=values.bytes();if(cost>stage_budget-staged)return false;staged+=cost;
+        }if(!payload.done())return false;
+        columns.push_back(std::move(col));
+    }if(!r.done())return false;
+    // Standalone updates publish only biome data, never fabricate a block section or count a column received.
+    if(on_biomes)for(const auto& col:columns)for(size_t i=0;i<sections;++i)on_biomes({col.x,min_section_y()+int32_t(i),col.z},col.values[i]);
+    return true;
 }
 bool Protocol::decode_chunk(const Bytes& b){
     if(!joined_)return false;
@@ -342,14 +521,35 @@ bool Protocol::decode_chunk(const Bytes& b){
     R sections(r.d+r.p,n);r.skip(n);
     const size_t num_sections=size_t(active_dimension_.height/16);
     std::vector<std::vector<uint32_t>> states(num_sections);
-    for(size_t i=0;i<num_sections;i++){uint64_t blocks,fluid;if(!sections.be(2,blocks)||blocks>4096||!sections.be(2,fluid)||fluid>4096||!palette(sections,4,8,&states[i])||!palette(sections,1,8,nullptr))return false;}
+    std::vector<SectionBiomes> biomes(num_sections);std::vector<uint32_t> biome_scratch;
+    for(size_t i=0;i<num_sections;i++){uint64_t blocks,fluid;if(!sections.be(2,blocks)||blocks>4096||!sections.be(2,fluid)||fluid>4096||!palette(sections,4,8,4096,&states[i])||!decode_biome_section(sections,biomes[i],biome_scratch))return false;}
     if(!sections.done()||!r.count(k,16384))return false;
-    for(uint32_t i=0;i<k;i++)if(!r.skip(3)||!r.count(n,0x7fffffff)||!nbt(r))return false;
-    if(!light_data(r,num_sections+2))return false;
-    if(!r.done())return false;
     int32_t x,z;uint32_t xbits=uint32_t(vx),zbits=uint32_t(vz);std::memcpy(&x,&xbits,4);std::memcpy(&z,&zbits,4);
     if(x<-1875000||x>1875000||z<-1875000||z>1875000)return false;
-    for(size_t i=0;i<num_sections;i++)if(on_section)on_section(x,active_dimension_.min_y/16+int32_t(i),z,states[i].data(),4096);
+    std::vector<BlockEntity779> entities;entities.reserve(std::min<uint32_t>(k,4096));size_t tag_budget=256*1024;
+    // At most one block entity per position per column. A fixed 256*height
+    // bitset bounds duplicate checking independently of retained metadata.
+    std::vector<uint8_t> seen(k?size_t(active_dimension_.height)*32:0,0);
+    for(uint32_t i=0;i<k;++i){
+        uint8_t xz;uint64_t yy;BlockEntity779 e;
+        if(!r.byte(xz)||!r.be(2,yy)||!r.count(e.type,0x7fffffffu))return false;
+        e.x=x*16+int32_t(xz>>4);e.z=z*16+int32_t(xz&15);e.y=signed_field(yy,16);
+        if(e.y<active_dimension_.min_y||e.y>=active_dimension_.min_y+active_dimension_.height)return false;
+        size_t key=size_t(e.y-active_dimension_.min_y)*256+xz;if(seen[key/8]&(1u<<(key%8)))return false;
+        seen[key/8]|=uint8_t(1u<<(key%8));
+        if(!block_entity_tag(r,e,true,tag_budget))return false;
+        if(i<4096)entities.push_back(std::move(e));
+    }
+    std::vector<SectionLightPatch> lighting;
+    if(!light_data(r,num_sections+2,lighting))return false;
+    if(!r.done())return false;
+    for(size_t i=0;i<num_sections;i++){
+        int32_t y=min_section_y()+int32_t(i);
+        if(on_section)on_section(x,y,z,states[i].data(),4096);
+        if(on_biomes)on_biomes({x,y,z},biomes[i]);
+    }
+    if(on_light)on_light(x,z,min_section_y()-1,lighting);
+    if(on_block_entities)on_block_entities(x,z,entities,k<=4096);
     sections_received_+=num_sections;
     if(on_column)on_column(x,z,num_sections);
     return true;
@@ -357,6 +557,20 @@ bool Protocol::decode_chunk(const Bytes& b){
 bool Protocol::set_chunk_batch_rate(float rate){
     if(!std::isfinite(rate)||rate<0.25f||rate>4.0f)return false;
     chunk_batch_rate_=rate;return true;
+}
+bool Protocol::resource_pack(uint32_t id,const Bytes& b){
+    R r(b);bool present=false;
+    const bool pop=phase_==State::config?id==8:id==82;
+    if(pop){if(!r.boolean(present)||(present&&!r.skip(16))||!r.done())return fail("invalid resource pack pop");return true;}
+    std::string url,hash;bool required=false;
+    if(!r.skip(16)||!r.str(url,32767)||!r.str(hash,40)||!r.boolean(required)||!r.boolean(present)||(present&&!nbt(r))||!r.done())return fail("invalid resource pack offer");
+    // No automatic URL fetch or acceptance. Optional packs are explicitly
+    // declined according to local client support policy; required packs need
+    // real resource-pack support and cannot be reported loaded.
+    if(required){required_pack_unsupported_=true;return fail("required server resource pack unsupported");}
+    Bytes out(b.begin(),b.begin()+16);put_var(out,1); // official DECLINED action
+    if(!queue(phase_==State::config?6:50,out))return false;
+    ++optional_packs_declined_;return true;
 }
 bool Protocol::handle(uint32_t id,const Bytes& b){
     State entered=phase_;
@@ -400,9 +614,12 @@ bool Protocol::handle(uint32_t id,const Bytes& b){
         if(id==3){if(!b.empty()||!queue(3,{}))return fail("bad finish config");phase_=State::play;}
         else if(id==4||id==5){if(b.size()!=(id==4?8u:4u)||!queue(id,b))return fail("bad config keepalive/ping");}
         else if(id==7){if(!decode_registry(b))return fail("invalid registry data");}
+        else if(id==13){if(!decode_features(b))return fail("invalid enabled features");}
+        else if(id==14){if(!decode_tags(b))return fail("invalid registry tags");}
         else if(id==15){uint32_t n;std::string s;if(!r.count(n,4096))return fail("bad known packs");for(uint32_t i=0;i<n;i++)for(int j=0;j<3;j++)if(!r.str(s,512))return fail("bad known pack");if(!r.done()||!queue(7,Bytes{0}))return fail("bad known packs");}
         else if(id==0){std::string key;if(!r.str(key,512)||!r.done())return fail("bad cookie");Bytes out;put_string(out,key,512);out.push_back(0);if(!queue(1,out))return false;}
-        else if(id==9||id==12||id==20)return fail("resource pack, transfer or conduct approval unsupported");
+        else if(id==8||id==9){if(!resource_pack(id,b))return false;}
+        else if(id==12||id==20)return fail("transfer or conduct approval unsupported");
     }else if(phase_==State::play){
         if(id==33)return fail("server disconnected in play");
         if(id==46||id==63){if(b.size()!=(id==46?8u:4u)||!queue(id==46?28:45,b))return fail("bad play keepalive/ping");}
@@ -410,10 +627,15 @@ bool Protocol::handle(uint32_t id,const Bytes& b){
         else if(id==51){if(!decode_join(b))return fail("invalid join/dimension");}
         else if(id==47){if(!decode_chunk(b))return fail("invalid chunk");}
         else if(id==50){if(!decode_light_update(b))return fail("invalid light update");}
+        else if(id==14){if(!decode_biome_update(b))return fail("invalid biome update");}
+        else if(id==138){if(!decode_tags(b))return fail("invalid registry tags");}
         else if(id==9||id==39||id==87){if(!decode_updates(id,b))return fail("invalid world update");}
+        else if(id==7){if(!decode_block_entity_update(b))return fail("invalid block entity update");}
         else if(id==85){if(!decode_respawn(b))return fail("unsupported or invalid respawn");}
-        else if(id==121){if(!b.empty()||!queue(16,{}))return fail("invalid reconfiguration");phase_=State::config;dimensions_.clear();joined_=false;if(on_world_reset)on_world_reset(true);}
-        else if(id==83||id==133)return fail("resource pack, respawn or transfer unsupported");
+        else if(id==11||id==40||id==45||(id>=91&&id<=95)||id==97||id==98||id==100||id==114||id==116){if(!decode_world_metadata(id,b))return fail("invalid world metadata");}
+        else if(id==121){if(!b.empty()||!queue(16,{}))return fail("invalid reconfiguration");phase_=State::config;dimensions_.clear();dimension_name_.clear();world_metadata_={};world_clock_count_=0;registry_tags_.clear();enabled_features_.clear();++tags_revision_;joined_=false;if(on_world_reset)on_world_reset(true);}
+        else if(id==82||id==83){if(!resource_pack(id,b))return false;}
+        else if(id==133)return fail("server transfer unsupported");
     }else return fail("unexpected protocol packet");
     if(on_packet)on_packet(entered,id,b);
     return true;
@@ -423,8 +645,13 @@ bool Protocol::send_move(double x,double y,double z,float yaw,float pitch,bool g
     if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||!std::isfinite(yaw)||!std::isfinite(pitch)||std::abs(x)>3e7||std::abs(z)>3e7)return false;
     Bytes b;fp(b,x);fp(b,y);fp(b,z);fp(b,yaw);fp(b,pitch);b.push_back(uint8_t(grounded)|(uint8_t(collision)<<1));return send_play_packet(p779::server_move,b);
 }
-bool Protocol::send_teleport_confirm(uint32_t id){if(id>0x7fffffff)return false;Bytes b;put_var(b,id);return send_play_packet(p779::server_teleport,b);}
+bool Protocol::send_teleport_confirm(uint32_t id,double x,double y,double z,float yaw,float pitch){
+    if(id>0x7fffffff||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||!std::isfinite(yaw)||!std::isfinite(pitch)||std::abs(x)>3e7||std::abs(z)>3e7)return false;
+    Bytes b;put_var(b,id);fp(b,x);fp(b,y);fp(b,z);fp(b,yaw);fp(b,pitch);
+    return send_play_packet(p779::server_teleport,b);
+}
 bool Protocol::send_player_loaded(){return send_play_packet(p779::server_loaded,{});}
+bool Protocol::send_tick_end(){return send_play_packet(13,{});}
 bool Protocol::send_player_input(bool f,bool b,bool l,bool r,bool j,bool s,bool sprint){return send_play_packet(43,Bytes{uint8_t(unsigned(f)|(unsigned(b)<<1)|(unsigned(l)<<2)|(unsigned(r)<<3)|(unsigned(j)<<4)|(unsigned(s)<<5)|(unsigned(sprint)<<6))});}
 SocketSession::~SocketSession(){close();}
 void SocketSession::close(){if(fd_>=0){::close(fd_);fd_=-1;}pending_.clear();sent_=0;local_transport_=false;fixture_host_.clear();fixture_port_=0;}

@@ -4,14 +4,14 @@
 namespace mc {
 // Caller owns World and atlas; queue holds deep immutable snapshots and CPU
 // results only. Fixed capacities permit predictable 124 MiB budgeting.
-struct CompactMeshResult {SectionPos pos{};std::uint64_t generation=0;CompactMesh mesh;};
+struct CompactMeshResult {SectionPos pos{};std::uint64_t generation=0;CompactMesh mesh;unsigned lod_merge=1;};
 struct CompactQueueStats {std::size_t pending=0,ready=0,ready_bytes=0;bool active=false;};
 class CompactWorkQueue {
 public:
  static constexpr std::size_t pending_cap=4,ready_cap=2,vertex_cap=48000;
  static constexpr std::size_t max_ready_bytes=ready_cap*vertex_cap*sizeof(CompactVertex);
  bool can_submit(SectionPos)const;
- bool submit(MeshSnapshot&&,std::uint64_t generation);
+ bool submit(MeshSnapshot&&,std::uint64_t generation,unsigned lod_merge=1);
  bool take(MeshJob&);
  bool complete(CompactMeshResult&&);
  bool poll(CompactMeshResult&);
@@ -27,7 +27,7 @@ private:
  std::deque<CompactMeshResult> ready_;
  bool stopped_=false,active_=false,stale_=false;
  SectionPos active_pos_{};
- std::uint64_t active_generation_=0;
+ std::uint64_t active_generation_=0;unsigned active_lod_=1;
  std::size_t ready_bytes_=0;
 };
 }

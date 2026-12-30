@@ -22,7 +22,7 @@ private: LightLock lock_{};
 #else
 using MeshQueueMutex = std::mutex;
 #endif
-struct MeshJob { MeshSnapshot snapshot; std::uint64_t generation=0; };
+struct MeshJob { MeshSnapshot snapshot; std::uint64_t generation=0; unsigned lod_merge=1; };
 struct MeshResult { SectionPos pos{}; std::uint64_t generation=0; Mesh mesh; };
 enum class MeshPublish { published, stale, over_budget, invalid };
 // Bounded producer/worker/consumer mailbox, one worker at a time.

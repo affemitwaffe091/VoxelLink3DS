@@ -4,7 +4,7 @@
 
 namespace mc {
 bool TextureAtlas::initialize(unsigned side,unsigned tile) {
-    if(side<32||side>512||(side&(side-1))||tile<4||tile>64||tile+2>side)
+    if(side<32||side>1024||(side&(side-1))||tile<4||tile>64||tile+2>side)
         return false;
     TextureAtlas fresh;
     fresh.side_=side;fresh.tile_=tile;
@@ -14,8 +14,8 @@ bool TextureAtlas::initialize(unsigned side,unsigned tile) {
     *this=std::move(fresh);return true;
 }
 bool TextureAtlas::find(std::uint32_t id,AtlasRect& rect) const noexcept {
-    auto it=std::find_if(slots_.begin(),slots_.end(),[&](const Slot& s){return s.id==id;});
-    if(it==slots_.end()) return false;
+    auto it=std::lower_bound(slots_.begin(),slots_.end(),id,[](const Slot& s,std::uint32_t key){return s.id<key;});
+    if(it==slots_.end()||it->id!=id) return false;
     rect=it->rect;return true;
 }
 bool TextureAtlas::insert(std::uint32_t id,const std::uint8_t* rgba,std::size_t bytes) {
@@ -35,7 +35,7 @@ bool TextureAtlas::insert(std::uint32_t id,const std::uint8_t* rgba,std::size_t 
         std::memcpy(pixels_.data()+dst,source.data()+src,4);
     }
     const unsigned x=base_x+1,y=base_y+1;
-    slots_.push_back({id,{x,y,tile_,(x+.5f)/side_,(y+.5f)/side_,
+    slots_.insert(std::lower_bound(slots_.begin(),slots_.end(),id,[](const Slot& s,std::uint32_t key){return s.id<key;}),{id,{x,y,tile_,(x+.5f)/side_,(y+.5f)/side_,
         (x+tile_-.5f)/side_,(y+tile_-.5f)/side_}});
     return true;
 }

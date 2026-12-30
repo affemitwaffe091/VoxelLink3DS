@@ -41,7 +41,7 @@ int main(int argc,char**argv){
         else {assert(x==-2&&z==3&&y==int(sections)-1);for(size_t i=0;i<n;i++)assert(states[i]==(sections==0?0u:i%2?7u:4u));}
         sections++;
     };
-    p.on_packet=[&](State phase,uint32_t id,const Bytes& b){if(phase==State::play&&id==p779::client_teleport){size_t off=0;uint32_t t;assert(get_var(b,off,t)==Read::ok&&t==42&&b.size()-off==60);assert(p.send_teleport_confirm(t));assert(p.send_move(visual?8:1,64,visual?8:2,visual?0:90,visual?10:0,false,false));assert(p.send_player_input(true,false,false,false,true,false,false));assert(p.send_player_loaded());teleported=true;}};
+    p.on_packet=[&](State phase,uint32_t id,const Bytes& b){if(phase==State::play&&id==p779::client_teleport){size_t off=0;uint32_t t;assert(get_var(b,off,t)==Read::ok&&t==42&&b.size()-off==60);assert(p.send_teleport_confirm(t,visual?8:1,64,visual?8:2,visual?0:90,visual?10:0));assert(p.send_move(visual?8:1,64,visual?8:2,visual?0:90,visual?10:0,false,false));assert(p.send_player_input(true,false,false,false,true,false,false));assert(p.send_tick_end());assert(p.send_player_loaded());teleported=true;}};
     wait_for(s,p,State::play);
     size_t expected_sections=visual?8:2;
     for(int i=0;i<500&&!(teleported&&sections==expected_sections);i++){assert(s.pump(p));std::this_thread::sleep_for(std::chrono::milliseconds(5));}

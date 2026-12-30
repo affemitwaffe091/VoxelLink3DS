@@ -39,6 +39,9 @@ int main(){
  auto overflow=build_compact_mesh(snap,atlas,100,style,nullptr,nullptr,nullptr,0,geometry,&g,alpha);
  assert(!overflow.stats.complete&&overflow.vertices.empty());
  g[0].to[1]=0;
+ auto supported_plane=build_compact_mesh(snap,atlas,48000,style,nullptr,nullptr,nullptr,0,geometry,&g,alpha);
+ assert(supported_plane.stats.complete&&!supported_plane.vertices.empty());
+ g[0].to[2]=0; // two flat axes are degenerate, unlike VFT4 plane geometry
  auto bad=build_compact_mesh(snap,atlas,48000,style,nullptr,nullptr,nullptr,0,geometry,&g,alpha);
  assert(!bad.stats.complete&&bad.vertices.empty());
  puts("PASS explicit half-block model, boundary cull, exact sixteenth positions, cutout/blended split, atomic limits");

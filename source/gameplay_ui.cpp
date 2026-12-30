@@ -45,7 +45,11 @@ InventoryView inventory_view(const Gameplay&g,bool open,size_t page){
     bool known=player_window||g.player_inventory_known();
     const ItemStack* items=player_window?g.slots():g.player_inventory().data();
     const auto add=[&](int x,int y,int w,int h,int index,UiCellKind kind,bool active,bool selected){
-        auto& c=view.cells[view.count++];c={x,y,w,h,index,kind,known?items[index]:ItemStack{},known,active,selected};
+        auto& c=view.cells[view.count++];
+        bool seen=(player_window&&(index!=0||g.crafting_result_known()||g.slot_predicted(0)))||g.player_inventory_slot_known(size_t(index));
+        ItemStack item=seen?items[index]:ItemStack{};bool predicted=player_window&&g.slot_predicted(size_t(index));
+        if(index>=36&&index<=44)seen=g.hotbar_item(size_t(index-36),item,predicted);
+        c={x,y,w,h,index,kind,item,seen,active,selected,predicted};
     };
     if(open&&g.container_id()>0){
         view.remote_menu=true;
@@ -55,9 +59,9 @@ InventoryView inventory_view(const Gameplay&g,bool open,size_t page){
             int cell=int(i%36);
             auto& c=view.cells[view.count++];
             c={7+(cell%9)*34,30+(cell/9)*34,34,34,int(i),UiCellKind::inventory,
-               g.container_known()?g.slots()[i]:ItemStack{},g.container_known(),false,false};
+               g.container_known()?g.slots()[i]:ItemStack{},g.container_known(),g.ordinary_container()&&g.container_known(),false,g.slot_predicted(i)};
         }
-        view.cursor=g.cursor();view.cursor_known=g.container_known();return view;
+        view.cursor=g.cursor();view.cursor_known=g.container_known();view.cursor_predicted=g.cursor_predicted();return view;
     }
     if(open){
         // Current click protocol permits ordinary unrestricted player slots only.
@@ -65,13 +69,13 @@ InventoryView inventory_view(const Gameplay&g,bool open,size_t page){
         // without predicting recipes, changing cursor, or emitting craft packets.
         for(int i=0;i<36;++i)add(7+(i%9)*34,30+(i/9)*34,34,34,9+i,
                                   i>=27?UiCellKind::hotbar:UiCellKind::inventory,player_window,i>=27&&i-27==g.selected_slot());
-        // Display 2x2 logical grid at 0..27 px y; each cell is 14x14.
+        // Actual 2x2 input hitboxes; result is server-owned/read-only.
         if(known){
             view.crafting_preview=true;
-            for(int i=0;i<4;++i)add(8+(i%2)*14,(i/2)*14,14,14,1+i,UiCellKind::craft_input,false,false);
-            add(44,0,24,28,0,UiCellKind::craft_output,false,false);
+            for(int i=0;i<4;++i)add(8+(i%2)*32,(i/2)*14,32,14,1+i,UiCellKind::craft_input,player_window,false);
+            add(88,0,48,28,0,UiCellKind::craft_output,g.can_take_crafting_result(),false);
         }
-        view.cursor=g.cursor();view.cursor_known=player_window;
+        view.cursor=g.cursor();view.cursor_known=player_window;view.cursor_predicted=player_window&&g.cursor_predicted();
     }else{
         for(int i=0;i<9;++i)add(i*36,180,std::min(36,320-i*36),60,36+i,UiCellKind::hotbar,g.ready(),i==g.selected_slot());
     }
@@ -95,23 +99,27 @@ std::string inventory_console(const Gameplay&g,bool open,size_t page){
     if(open&&view.remote_menu){
         put(0,0,"SERVER CONTAINER "+std::to_string(g.container_id()));
         put(1,0,"Page "+std::to_string(view.page+1)+"/"+std::to_string(view.pages)+" / "+std::to_string(g.slot_count())+" slots");
-        put(2,0,"Inspect only; unknown menu rules");
-        put(22,0,"Item ID / count; ? unknown components");
-        put(23,0,view.cursor_known?"Cursor: "+short_item(view.cursor,true)+" x"+short_count(view.cursor):"Cursor unknown");
+        put(2,0,g.ordinary_container()?"Touch ordinary chest/player slots":"Inspect only; unknown menu rules");
+        put(22,0,"ID/count; ? unknown; * local projection");
+        put(23,0,view.cursor_known?std::string(view.cursor_predicted?"Cursor*: ":"Cursor: ")+short_item(view.cursor,true)+" x"+short_count(view.cursor):"Cursor unknown");
         put(24,0,"< PREV");put(24,30,"NEXT >");
         put(27,0,"L+Y close / touch page controls");
     }else if(open){
-        put(0,0,"PLAYER INVENTORY (server-owned)");
         if(view.crafting_preview){
-            std::string craft="Craft ";
-            const ItemStack* slots=g.container_id()==0&&g.container_known()?g.slots():g.player_inventory().data();
-            for(int i=1;i<=4;++i){craft+=short_item(slots[i],true);craft+=' ';}
-            craft+="> "+short_item(slots[0],true);
-            put(1,0,craft);put(2,0,"Craft preview only; not interactive");
-        }else put(1,0,"Waiting for authoritative inventory");
-        put(22,0,"Item ID / count; ? unknown components");
-        put(23,0,view.cursor_known?"Cursor: "+short_item(view.cursor,true)+" x"+short_count(view.cursor):"Cursor unknown");
-        put(25,0,"Touch ordinary slots; L+Y close");
+            put(0,20,"CRAFT 2x2");
+            put(1,20,"Touch inputs");
+            put(2,20,g.can_take_crafting_result()?"Take verified result":"Result read-only");
+            for(size_t i=0;i<view.count;++i){
+                const auto& c=view.cells[i];
+                if(c.kind==UiCellKind::craft_input||c.kind==UiCellKind::craft_output){
+                    int row=c.y?2:0,col=c.x/8;
+                    put(row,col,short_item(c.item,c.known));
+                }
+            }
+        }else put(0,0,"Waiting for authoritative inventory");
+        put(22,0,"ID/count; ? unknown; * local projection");
+        put(23,0,view.cursor_known?std::string(view.cursor_predicted?"Cursor*: ":"Cursor: ")+short_item(view.cursor,true)+" x"+short_count(view.cursor):"Cursor unknown");
+        put(25,0,"Touch inputs/inventory; L+Y close");
     }else{
         put(20,0,"HOTBAR: touch to select");put(21,0,"Item ID / count");
     }
@@ -122,7 +130,7 @@ std::string inventory_console(const Gameplay&g,bool open,size_t page){
         if(!open)row=23;
         put(row,col,short_item(c.item,c.known));
         if(c.known&&c.item.count)put(row+1,col,short_count(c.item));
-        if(c.selected)put(row+2,col,"^");
+        if(c.selected||c.predicted)put(row+2,col,c.selected&&c.predicted?"^*":c.predicted?"*":"^");
     }
     std::string result;result.reserve(29*41);
     // Trim whitespace at right so automatic console wrapping cannot add a line.

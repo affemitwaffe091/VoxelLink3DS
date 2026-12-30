@@ -1,5 +1,7 @@
 #pragma once
 #include "world.hpp"
+#include "section_lighting.hpp"
+#include "fluid_surface.hpp"
 #include <cstddef>
 #include <vector>
 namespace mc {
@@ -10,6 +12,7 @@ struct BlockStyle {
     // Texture alpha can require blending even if vertex opacity is one.
     bool blended=false;
 };
+// Resolvers must be deterministic and immutable throughout one mesh build.
 using BlockStyleResolver = BlockStyle (*)(BlockState,void*);
 BlockStyle placeholder_style(BlockState id,void* context=nullptr) noexcept;
 struct Mesh {
@@ -25,9 +28,14 @@ struct Mesh {
 struct MeshSnapshot {
     SectionPos pos{};
     std::vector<BlockState> states;
-    bool valid() const noexcept { return states.size()==18u*18u*18u && World::valid_position(pos); }
+    SectionLightSnapshot light;
+    std::vector<FluidCell> fluid_cells; // optional exact known neighbor classifications
+    bool valid() const noexcept { return states.size()==18u*18u*18u && World::valid_position(pos) &&
+      (light.cells.empty()||(light.valid()&&light.pos.x==pos.x&&light.pos.y==pos.y&&light.pos.z==pos.z))&&
+      (fluid_cells.empty()||fluid_cells.size()==18u*18u*18u); }
 };
-MeshSnapshot capture_section_mesh(const World& world, SectionPos pos);
+using FluidClassify=FluidCell (*)(BlockState,void*);
+MeshSnapshot capture_section_mesh(const World& world, SectionPos pos,const WorldLighting* lighting=nullptr,FluidClassify fluid=nullptr,void* fluid_ctx=nullptr);
 Mesh build_snapshot_mesh(const MeshSnapshot& snapshot,std::size_t max_vertices=98304,
     BlockStyleResolver resolve=placeholder_style,void* context=nullptr);
 // Visitor allows alternative vertex formats to consume the exact same
@@ -40,7 +48,8 @@ MeshStats visit_snapshot_quads(const MeshSnapshot& snapshot,std::size_t max_vert
 // Local coordinates are exact even at large world positions. Caller translates
 // per section after subtracting camera origin in double precision.
 MeshStats visit_snapshot_quads_local(const MeshSnapshot& snapshot,std::size_t max_vertices,
-    BlockStyleResolver resolve,void* style_context,MeshQuadVisitor visitor,void* visitor_context);
+    BlockStyleResolver resolve,void* style_context,MeshQuadVisitor visitor,void* visitor_context,unsigned merge_cap=16,
+    std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*)=nullptr,void* color_context=nullptr);
 // Stateless per-section meshing; caller supplies stable world during generation.
 // Missing sections are treated as air and require neighbor remesh on arrival.
 // Actual axis-aligned cube face culling/greedy rectangles. Atlas/custom models

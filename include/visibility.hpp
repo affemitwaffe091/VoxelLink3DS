@@ -16,6 +16,8 @@ public:
     // Conservative axis-aligned 16-cube test; never rejects an intersecting box
     // based solely on its center being outside a plane.
     bool visible(SectionPos pos) const noexcept;
+    // Exact local geometry bounds; invalid input fails open.
+    bool visible_local_box(SectionPos,const std::array<double,3>& min,const std::array<double,3>& max) const noexcept;
 private:
     struct Plane {double x,y,z,d;};
     std::array<Plane,6> planes_{};

@@ -6,8 +6,8 @@ bool CompactWorkQueue::can_submit(SectionPos p)const{
  if(stopped_)return false;
  return pending_.size()<pending_cap||std::any_of(pending_.begin(),pending_.end(),[&](const MeshJob& j){return equal(j.snapshot.pos,p);});
 }
-bool CompactWorkQueue::submit(MeshSnapshot&& snapshot,std::uint64_t gen){
- if(!snapshot.valid()||snapshot.states.capacity()>18u*18u*18u||!gen)return false;
+bool CompactWorkQueue::submit(MeshSnapshot&& snapshot,std::uint64_t gen,unsigned lod_merge){
+ if(!snapshot.valid()||snapshot.states.capacity()>18u*18u*18u||snapshot.fluid_cells.capacity()>18u*18u*18u||snapshot.light.cells.capacity()>18u*18u*18u||!gen||(lod_merge!=1&&lod_merge!=2&&lod_merge!=4))return false;
  std::lock_guard<MeshQueueMutex> l(lock_);
  if(stopped_)return false;
  auto p=snapshot.pos;
@@ -19,20 +19,20 @@ bool CompactWorkQueue::submit(MeshSnapshot&& snapshot,std::uint64_t gen){
     (active_&&equal(active_pos_,p)&&active_generation_>=gen))return false;
  if(active_&&equal(active_pos_,p))stale_=true;
  if(ready!=ready_.end()){ready_bytes_-=charge(*ready);ready_.erase(ready);}
- if(pending!=pending_.end())*pending={std::move(snapshot),gen};
- else pending_.push_back({std::move(snapshot),gen});
+ if(pending!=pending_.end())*pending={std::move(snapshot),gen,lod_merge};
+ else pending_.push_back({std::move(snapshot),gen,lod_merge});
  return true;
 }
 bool CompactWorkQueue::take(MeshJob& job){
  std::lock_guard<MeshQueueMutex> l(lock_);
  if(stopped_||active_||pending_.empty()||ready_.size()>=ready_cap)return false;
  job=std::move(pending_.front());pending_.pop_front();
- active_=true;stale_=false;active_pos_=job.snapshot.pos;active_generation_=job.generation;
+ active_=true;stale_=false;active_pos_=job.snapshot.pos;active_generation_=job.generation;active_lod_=job.lod_merge;
  return true;
 }
 bool CompactWorkQueue::complete(CompactMeshResult&& result){
  std::lock_guard<MeshQueueMutex> l(lock_);
- if(!active_||!equal(result.pos,active_pos_)||result.generation!=active_generation_)return false;
+ if(!active_||!equal(result.pos,active_pos_)||result.generation!=active_generation_||result.lod_merge!=active_lod_)return false;
  active_=false;
  if(stopped_||stale_)return false;
  // Incomplete mesh is still a valid result so owner can record refusal.

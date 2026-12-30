@@ -21,13 +21,13 @@ struct UiCell {
     int x=0,y=0,w=0,h=0,slot=0;
     UiCellKind kind=UiCellKind::inventory;
     ItemStack item{};
-    bool known=false,actionable=false,selected=false;
+    bool known=false,actionable=false,selected=false,predicted=false;
 };
 struct InventoryView {
     std::array<UiCell,50> cells{};
     size_t count=0;
     ItemStack cursor{};
-    bool cursor_known=false, crafting_preview=false, remote_menu=false;
+    bool cursor_known=false, crafting_preview=false, remote_menu=false,cursor_predicted=false;
     size_t page=0,pages=1;
 };
 InventoryView inventory_view(const Gameplay&,bool open,size_t page=0);

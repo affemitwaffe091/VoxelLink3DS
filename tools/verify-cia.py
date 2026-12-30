@@ -12,7 +12,7 @@ assert at+tmd<=len(b)
 sig=int.from_bytes(b[at:at+4],'big'); offsets={0x10000:0x240,0x10001:0x140,0x10002:0x80,0x10003:0x240,0x10004:0x140,0x10005:0x80}
 body=at+offsets[sig]
 assert int.from_bytes(b[body+0x4c:body+0x54],'big')==0x000400000a3e7d00
-assert int.from_bytes(b[body+0x9c:body+0x9e],'big')==15
+assert int.from_bytes(b[body+0x9c:body+0x9e],'big')==(int(sys.argv[2]) if len(sys.argv)>2 else 1028)
 assert int.from_bytes(b[body+0x9e:body+0xa0],'big')==1
 ct=at+align(tmd)
 assert ct+content<=len(b)
@@ -27,7 +27,7 @@ assert int.from_bytes(b[ct+0x400:ct+0x408],'little')==0x000400000a3e7d00
 exheader_size=int.from_bytes(b[ct+0x180:ct+0x184],'little')
 assert exheader_size==1024
 assert hashlib.sha256(b[ct+0x200:ct+0x200+exheader_size]).digest()==b[ct+0x160:ct+0x180]
-assert b[ct+0x40d]&15==1, 'Expected 124MiB N3DS memory mode (makerom exheader flag)'
+assert b[ct+0x40d]&15==2, 'Expected 178MiB N3DS memory mode (makerom exheader flag)'
 assert b[ct+0x40c]&3==3, 'Expected 804MHz and L2 declarations'
 assert b[ct+0x40f]==0x30, 'Expected ordinary main thread priority 0x30'
 # Kernel descriptors begin 0x370 into exheader; assert ordinary Core2 flag only,
@@ -36,6 +36,6 @@ caps=struct.unpack_from('<28I',b,ct+0x570)
 other=[v for v in caps if v & 0xff800000 == 0xff000000]
 assert len(other)==1 and other[0]&0x2000, 'Expected normal app Core2 declaration'
 print('Declared 804MHz, L2, ordinary Core2; physical state unverified')
-print('CIA identity/version, TMD payload digest, exheader digest and 124MiB mode verified; provisional title 000400000a3e7d00; no installation verified')
+print('CIA identity/version, TMD payload digest, exheader digest and 178MiB mode verified; provisional title 000400000a3e7d00; no installation verified')
 print(f'NCCH payload SHA-256 {hashlib.sha256(b[ct:ct+content]).hexdigest()}')
 print(f'{p}: {len(b)} bytes SHA-256 {hashlib.sha256(b).hexdigest()}')

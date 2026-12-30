@@ -74,7 +74,7 @@ bool ModMaterialAtlas::bind_elements(uint32_t state,const ModAssetCatalog& catal
     std::vector<Pending> pending;
     pending.reserve(resolved.size()*6);
     for(const auto& box:resolved) {
-        ModAtlasElement out{box.from,box.to,{}};
+        ModAtlasElement out{};out.from=box.from;out.to=box.to;
         for(size_t i=0;i<6;++i) {
             const auto& face=box.faces[i];
             if(!face.texture)continue;

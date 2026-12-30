@@ -5,7 +5,7 @@ mkdir -p build/host
 export PYTHONDONTWRITEBYTECODE=1
 CXX=${CXX:-g++}
 CXXFLAGS='-std=c++17 -O2 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=undefined -fno-sanitize-recover=all -Iinclude'
-GEO='source/indexed_quads.cpp source/compact_atlas.cpp source/world.cpp source/mesh.cpp source/atlas.cpp source/textured_mesh.cpp'
+GEO='source/indexed_quads.cpp source/compact_atlas.cpp source/fluid_surface.cpp source/world.cpp source/mesh.cpp source/atlas.cpp source/textured_mesh.cpp'
 $CXX $CXXFLAGS tests/paired_color_test.cpp $GEO -o build/host/paired_color
 build/host/paired_color
 $CXX $CXXFLAGS tests/paired_position_test.cpp $GEO -o build/host/paired_position

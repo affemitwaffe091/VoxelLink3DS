@@ -8,7 +8,7 @@ namespace mc {
 namespace {
 constexpr double pi=3.14159265358979323846, eps=1e-8;
 constexpr double border=29999984.0, y_limit=4096.0;
-constexpr size_t shape_count=8;
+constexpr size_t shape_count=16;
 bool finite(Vec3 p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
 bool valid(Vec3 p){return finite(p)&&std::abs(p.x)<=border&&std::abs(p.z)<=border&&std::abs(p.y)<=y_limit;}
 bool valid_angles(float yaw,float pitch){return std::isfinite(yaw)&&std::isfinite(pitch);}
@@ -119,23 +119,109 @@ bool utf8_text(const std::string&s,size_t max){
     }
     return true;
 }
+bool same_stack(ItemStack a,ItemStack b){return a.item==b.item&&a.count==b.count&&a.complete==b.complete;}
 bool valid_stack(ItemStack s){return s.count>=0&&s.count<=65535&&(s.count==0?s.item==0:s.item!=0);}
 bool valid_entity(const EntityState&e){return e.id>=0&&valid(e.position)&&valid_angles(e.yaw,e.pitch);}
 }
+bool predict_player_click(const GameplayEvent&e,ItemStack& slot_after,ItemStack& cursor_after){
+    const bool player=e.container==0&&e.generic_chest_slots==0&&e.slot>=1&&e.slot<=44&&!(e.slot>=5&&e.slot<=8);
+    const bool chest=e.container>0&&e.generic_chest_slots>=9&&e.generic_chest_slots<=54&&e.generic_chest_slots%9==0&&e.slot>=0&&e.slot<int(e.generic_chest_slots)+36;
+    if(e.kind!=EventKind::click_slot||(!player&&!chest)||e.state<0||
+       (e.button!=0&&e.button!=1)||e.mode!=0||
+       !valid_stack(e.slot_item)||!valid_stack(e.carried)||!e.slot_item.complete||!e.carried.complete||
+       e.slot_item.item>INT32_MAX||e.carried.item>INT32_MAX||(!e.slot_item.count&&!e.carried.count))return false;
+    ItemStack slot=e.carried,cursor=e.slot_item;
+    if(e.slot_item.count&&e.carried.count&&e.slot_item.item==e.carried.item){
+        if(!e.stack_limit||e.stack_limit>65535||uint32_t(e.slot_item.count)>=e.stack_limit||uint32_t(e.carried.count)>e.stack_limit)return false;
+        int32_t transfer=e.button==1?1:std::min(e.carried.count,int32_t(e.stack_limit)-e.slot_item.count);
+        slot=e.slot_item;slot.count+=transfer;cursor=e.carried;cursor.count-=transfer;
+    }else if(e.button==1){
+        if(!e.carried.count){
+            // Take ceil(n/2), leave floor(n/2).
+            slot=e.slot_item;slot.count/=2;cursor=e.slot_item;cursor.count-=slot.count;
+        }else if(!e.slot_item.count){
+            // Put one of the known carried items into an unrestricted empty slot.
+            slot=e.carried;slot.count=1;cursor=e.carried;--cursor.count;
+        }else return false; // different-item secondary swap not yet qualified
+    }
+    if(!slot.count)slot={};
+    if(!cursor.count)cursor={};
+    slot_after=slot;cursor_after=cursor;return true;
+}
+bool predict_craft_take(const GameplayEvent&e,ItemStack& cursor_after){
+    if(e.kind!=EventKind::click_slot||e.container!=0||e.state<0||e.slot!=0||e.button!=0||e.mode!=0||
+       !e.craft_rule_verified||!valid_stack(e.slot_item)||!e.slot_item.complete||e.slot_item.count<=0||
+       !valid_stack(e.carried)||!e.carried.complete||e.carried.count!=0||e.slot_item.item>INT32_MAX)return false;
+    if(e.craft_input_mask){
+        if(e.craft_input_mask&0xf0)return false;
+        for(size_t i=0;i<4;++i){
+            auto item=e.craft_grid[i];bool consumed=(e.craft_input_mask&(1u<<i))!=0;
+            if(!valid_stack(item)||!item.complete||item.item>INT32_MAX||
+               (consumed?item.count!=1:item.count!=0))return false;
+        }
+    }else if(e.craft_input_slot<1||e.craft_input_slot>4||!valid_stack(e.craft_input)||
+       !e.craft_input.complete||e.craft_input.count!=1||e.craft_input.item>INT32_MAX)return false;
+    cursor_after=e.slot_item;return true;
+}
 void Gameplay::set_emitter(GameplayEmit emit,void* context){emit_=emit;emit_context_=context;}
 void Gameplay::reset(){
-    player_={}; ready_=false; confirm_pending_=false; confirm_id_=0;selected_=0; next_sequence_=0;block_ack_=0;remainder_=0;
-    entities_.clear();chat_.clear();slots_.fill(ItemStack{});cursor_={};
-    player_inventory_.fill(ItemStack{});player_inventory_state_=0;player_inventory_known_=false;
-    container_id_=-1; container_state_=0; slot_count_=0;container_known_=false;click_pending_=false;
+    player_={};transition_basis_={};transition_basis_known_=false; ready_=false;dead_=false;respawn_requested_=false;item_use_pending_=false; confirm_pending_=false; confirm_id_=0;selected_=0; next_sequence_=0;block_ack_=0;remainder_=0;
+    entities_.clear();pickup_notice_={};chat_.clear();slots_.fill(ItemStack{});cursor_={};
+    player_inventory_.fill(ItemStack{});player_inventory_state_=0;invalidate_player_inventory();
+    stack_limit_query_=nullptr;stack_limit_context_=nullptr;craft_rule_query_=nullptr;craft_rule_context_=nullptr;craft_grid_query_=nullptr;craft_grid_context_=nullptr;
+    container_id_=-1; container_state_=0; slot_count_=0;generic_chest_slots_=0;container_known_=false;clear_predictions();
+}
+bool Gameplay::reset_dimension(uint8_t keep){
+    // Official 779 keep flags: 1 attribute modifiers, 2 entity data. Unknown
+    // flags do not mutate state. A keep-all transition may retain confirmed
+    // inventory as read-only HUD context; predictions and menu authority never
+    // survive. New server snapshots establish click authority independently.
+    if(keep&~uint8_t(3))return false;
+    transition_basis_=player_;transition_basis_known_=ready_;
+    ready_=false;dead_=false;respawn_requested_=false;item_use_pending_=false;player_={};confirm_pending_=false;confirm_id_=0;remainder_=0;
+    // Sequence belongs to the connection; retire old-dimension pending ops
+    // but do not reuse previous sequence IDs after a dimension transition.
+    block_ack_=next_sequence_;
+    entities_.clear();pickup_notice_={};
+    if(keep!=3)invalidate_player_inventory();
+    else {
+        for(size_t i=0;i<player_inventory_seen_.size();++i)
+            if(!player_inventory_seen_[i])player_inventory_[i]={};
+        hotbar_drop_predictions_.fill(false);
+        player_inventory_known_=std::all_of(player_inventory_seen_.begin(),player_inventory_seen_.end(),[](bool v){return v;});
+    }
+    player_inventory_state_=0;
+    slots_.fill(ItemStack{});cursor_={};container_id_=-1;container_state_=0;slot_count_=0;generic_chest_slots_=0;
+    container_known_=false;clear_predictions();
+    return true;
 }
 bool Gameplay::spawn(Vec3 pos,float yaw,float pitch){
     if(!valid(pos)||!valid_angles(yaw,pitch))return false;
-    player_={};player_.position=pos;player_.yaw=normalize_yaw(yaw);
+    transition_basis_={};transition_basis_known_=false;player_={};player_.position=pos;player_.yaw=normalize_yaw(yaw);
     player_.pitch=std::clamp(pitch,-90.0f,90.0f);ready_=true;confirm_pending_=false;remainder_=0;
     return true;
 }
-bool Gameplay::send(GameplayEvent& e){return emit_&&emit_(emit_context_,e);}
+void Gameplay::server_health(float health){
+    if(!std::isfinite(health)||health<0)return;
+    if(health==0){if(!dead_){
+        dead_=true;respawn_requested_=false;item_use_pending_=false;player_.velocity={};remainder_=0;block_ack_=next_sequence_;
+        // Inventory retention after death is server policy; no stale item/menu
+        // authority survives. The normal respawn snapshot supplies new state.
+        invalidate_player_inventory();slots_.fill(ItemStack{});cursor_={};container_id_=-1;container_state_=0;
+        slot_count_=0;generic_chest_slots_=0;container_known_=false;clear_predictions();
+    }}
+    else if(dead_){dead_=false;respawn_requested_=false;item_use_pending_=false;}
+}
+bool Gameplay::request_respawn(){
+    if(!dead_||respawn_requested_||confirm_pending_)return false;
+    GameplayEvent e{};e.kind=EventKind::respawn;
+    if(!send(e))return false;
+    respawn_requested_=true;return true;
+}
+bool Gameplay::send(GameplayEvent& e){
+    if(dead_&&e.kind!=EventKind::respawn&&e.kind!=EventKind::teleport_confirm)return false;
+    return emit_&&emit_(emit_context_,e);
+}
 bool Gameplay::confirm(){
     if(!confirm_pending_)return true;
     GameplayEvent e{};e.kind=EventKind::teleport_confirm;e.value=confirm_id_;
@@ -143,13 +229,38 @@ bool Gameplay::confirm(){
     confirm_pending_=false;return true;
 }
 bool Gameplay::server_teleport(int32_t id,Vec3 pos,float yaw,float pitch,uint8_t mask){
-    if(id<0||(mask&~uint8_t(31))!=0||(!ready_&&mask!=0)||!valid(pos)||!valid_angles(yaw,pitch))return false;
-    if(mask&1) pos.x+=player_.position.x;
-    if(mask&2) pos.y+=player_.position.y;
-    if(mask&4) pos.z+=player_.position.z;
-    if(mask&8) yaw=normalize_yaw(double(yaw)+player_.yaw);
-    if(mask&16) pitch=static_cast<float>(double(pitch)+player_.pitch);
-    if(!spawn(pos,yaw,pitch))return false;
+    if(mask&~uint8_t(31))return false;
+    return server_teleport_motion(id,pos,{},yaw,pitch,mask);
+}
+bool Gameplay::server_teleport_motion(int32_t id,Vec3 pos,Vec3 delta,float yaw,float pitch,uint16_t mask){
+    if(id<0||(mask&~uint16_t(511))||(!ready_&&!transition_basis_known_&&mask!=0)||!valid(pos)||!finite(delta)||!valid_angles(yaw,pitch))return false;
+    const PlayerState& basis=ready_?player_:transition_basis_;
+    if(mask&1)pos.x+=basis.position.x;
+    if(mask&2)pos.y+=basis.position.y;
+    if(mask&4)pos.z+=basis.position.z;
+    double resolved_yaw=double(yaw)+(mask&8?basis.yaw:0.f);
+    double resolved_pitch=double(pitch)+(mask&16?basis.pitch:0.f);
+    // Existing movement model clamps viewing pitch; use the resolved angle
+    // consistently for velocity rotation and published pose.
+    float yy=normalize_yaw(resolved_yaw),pp=float(std::clamp(resolved_pitch,-90.,90.));
+    Vec3 previous=basis.velocity;
+    if(mask&256){
+        // Rotation of old velocity in the relative teleport coordinate frame:
+        // pitch (X) followed by yaw (Y), each old angle minus resolved angle.
+        const double a=(double(basis.pitch)-pp)*pi/180.;
+        const double b=std::remainder(double(basis.yaw)-yy,360.)*pi/180.;
+        const double ca=std::cos(a),sa=std::sin(a),cb=std::cos(b),sb=std::sin(b);
+        const double y=previous.y*ca+previous.z*sa,z=previous.z*ca-previous.y*sa;
+        previous={previous.x*cb+z*sb,y,z*cb-previous.x*sb};
+    }
+    if(mask&32)delta.x+=previous.x;
+    if(mask&64)delta.y+=previous.y;
+    if(mask&128)delta.z+=previous.z;
+    // Keep motion within existing bounded sweep displacement; don't silently
+    // clamp a server correction that this local collision model cannot represent.
+    if(!finite(delta)||std::abs(delta.x)>1.||delta.y < -4.||delta.y>1.||std::abs(delta.z)>1.)return false;
+    if(!spawn(pos,yy,pp))return false;
+    player_.velocity=delta;
     confirm_pending_=true;confirm_id_=id;
     return confirm();
 }
@@ -235,7 +346,7 @@ void Gameplay::simulate(const Input&in,const WorldQuery&w){
 unsigned Gameplay::update(double seconds,const Input&in,const WorldQuery&w){
     if(!ready_||!std::isfinite(seconds)||seconds<0)return 0;
     advance_entities(std::min(seconds,.25));
-    if(!confirm())return 0;
+    if(!confirm()||dead_)return 0;
     player_.yaw=normalize_yaw(double(player_.yaw)+clean_look(in.yaw_delta));
     player_.pitch=std::clamp(player_.pitch+clean_look(in.pitch_delta),-90.0f,90.0f);
     remainder_+=std::min(seconds,.25);
@@ -254,7 +365,7 @@ unsigned Gameplay::update(double seconds,const Input&in,const WorldQuery&w){
 }
 BlockHit Gameplay::target(const WorldQuery&w,double reach)const{
     BlockHit out{};
-    if(!ready_||!w.block||!std::isfinite(reach)||reach<=0||reach>6)return out;
+    if(!ready_||dead_||!w.block||!std::isfinite(reach)||reach<=0||reach>6)return out;
     Vec3 o{player_.position.x,eye_y(),player_.position.z},d=direction();
     if(!valid(o))return out;
     double ov[3]={o.x,o.y,o.z},dv[3]={d.x,d.y,d.z};
@@ -297,6 +408,34 @@ BlockHit Gameplay::target(const WorldQuery&w,double reach)const{
     }
     return out;
 }
+size_t block_outline(const WorldQuery&w,const BlockHit& hit,OutlineEdge* out,size_t capacity){
+    if(!hit.hit||!out||!w.block||capacity<12)return 0;
+    const auto p=hit.block;
+    BlockCell cell=get_cell(w,p.x,p.y,p.z);
+    if(!cell.loaded||!cell.selectable||cell.state!=hit.state)return 0;
+    Box boxes[shape_count];size_t n=0;
+    if(w.selection){
+        n=w.selection(w.context,cell.state,boxes,shape_count);
+        if(n>shape_count){boxes[0]=Box{};n=1;}
+        for(size_t i=0;i<n;++i)if(!valid_shape(boxes[i])){boxes[0]=Box{};n=1;break;}
+    }else if(cell.solid)n=shapes_for(w,cell,boxes);
+    else {boxes[0]=Box{};n=1;}
+    // Atomic per outline, never return a truncated box. Small outward epsilon
+    // separates wireframe from the coincident opaque surface without changing aim.
+    if(n>capacity/12)return 0;
+    size_t used=0;constexpr double pad=.001;
+    constexpr unsigned edge[12][2]={{0,1},{1,3},{3,2},{2,0},{4,5},{5,7},{7,6},{6,4},{0,4},{1,5},{2,6},{3,7}};
+    for(size_t i=0;i<n;++i){
+        auto b=translated(boxes[i],p.x,p.y,p.z);
+        Vec3 corners[8];
+        for(unsigned j=0;j<8;++j)corners[j]={
+            j&1?b.max_x+pad:b.min_x-pad,
+            j&4?b.max_y+pad:b.min_y-pad,
+            j&2?b.max_z+pad:b.min_z-pad};
+        for(auto& e:edge)out[used++]={corners[e[0]],corners[e[1]]};
+    }
+    return used;
+}
 bool Gameplay::send_sequence(GameplayEvent&e){
     if(!ready_||confirm_pending_||next_sequence_>=INT32_MAX)return false;
     e.sequence=next_sequence_+1;
@@ -312,9 +451,9 @@ bool Gameplay::select_slot(int32_t slot){
     if(!ready_||confirm_pending_||slot<0||slot>=9)return false;
     GameplayEvent e{};e.kind=EventKind::select_slot;e.value=slot;
     if(!send(e))return false;
-    selected_=slot;return true;
+    selected_=slot;item_use_pending_=false;return true;
 }
-bool Gameplay::server_held_slot(int32_t slot){if(slot<0||slot>=9)return false;selected_=slot;return true;}
+bool Gameplay::server_held_slot(int32_t slot){if(slot<0||slot>=9)return false;if(slot!=selected_)item_use_pending_=false;selected_=slot;return true;}
 bool Gameplay::dig(EventKind action,const BlockHit&h){
     if(action!=EventKind::dig_start&&action!=EventKind::dig_cancel&&action!=EventKind::dig_finish)return false;
     if(!valid_hit(h,player_,eye_y()))return false;
@@ -324,6 +463,29 @@ bool Gameplay::use_block(const BlockHit&h){
     if(!valid_hit(h,player_,eye_y()))return false;
     GameplayEvent e{};e.kind=EventKind::use_block;e.hit=h;return send_sequence(e);
 }
+bool Gameplay::use_item(int32_t hand){
+    if((hand!=0&&hand!=1)||item_use_pending_)return false;
+    ItemStack selected{};bool projected=false;
+    if(hand==0){if(!hotbar_item(size_t(selected_),selected,projected)||projected||!selected.complete||!selected.count)return false;}
+    else if(!player_inventory_slot_known(45)||!player_inventory_[45].complete||!player_inventory_[45].count)return false;
+    GameplayEvent e{};e.kind=EventKind::use_item;e.value=hand;e.player=player_;
+    if(!send_sequence(e))return false;
+    item_use_pending_=true;return true;
+}
+bool Gameplay::release_item(){
+    if(!ready_||confirm_pending_||!item_use_pending_)return false;
+    GameplayEvent e{};e.kind=EventKind::release_item;if(!send(e))return false;item_use_pending_=false;return true;
+}
+bool Gameplay::interact_entity(int32_t id,Vec3 relative,bool secondary,int32_t hand){
+    if(!ready_||confirm_pending_||(hand!=0&&hand!=1)||!finite(relative)||
+       std::abs(relative.x)>4||std::abs(relative.y)>4||std::abs(relative.z)>4)return false;
+    auto e=std::find_if(entities_.begin(),entities_.end(),[&](const EntityState&x){return x.id==id;});
+    if(e==entities_.end()||distance_sq(e->position,player_.position)>36.)return false;
+    Vec3 hit{e->position.x+relative.x,e->position.y+relative.y,e->position.z+relative.z};
+    if(distance_sq(hit,{player_.position.x,eye_y(),player_.position.z})>9.)return false;
+    GameplayEvent event{};event.kind=EventKind::interact_entity;event.value=id;event.button=hand;event.mode=secondary?1:0;event.entity_offset=relative;
+    return send(event);
+}
 bool Gameplay::swing(int32_t hand){
     if(!ready_||confirm_pending_||(hand!=0&&hand!=1))return false;
     GameplayEvent e{};e.kind=EventKind::swing;e.value=hand;return send(e);
@@ -331,6 +493,37 @@ bool Gameplay::swing(int32_t hand){
 bool Gameplay::punch(){
     if(!ready_||confirm_pending_)return false;
     GameplayEvent e{};e.kind=EventKind::punch;return send(e);
+}
+bool Gameplay::hotbar_item(size_t hotbar,ItemStack& item,bool& projected)const{
+    if(hotbar>=9)return false;
+    size_t index=36+hotbar;
+    if(container_id_==0&&container_known_&&index<slot_count_){
+        item=slots_[index];projected=slot_predictions_[index];return true;
+    }
+    if(ordinary_container()&&container_known_){size_t slot=generic_chest_slots_+27+hotbar;item=slots_[slot];projected=slot_predictions_[slot];return true;}
+    if(hotbar_drop_predictions_[hotbar]){item=hotbar_drop_items_[hotbar];projected=true;return true;}
+    if(player_inventory_slot_known(index)){item=player_inventory_[index];projected=false;return true;}
+    return false;
+}
+bool Gameplay::drop_selected(bool entire){
+    if(!ready_||confirm_pending_)return false;
+    const size_t hotbar=size_t(selected_),index=36+hotbar;
+    ItemStack item{};bool projected=false;
+    if(!hotbar_item(hotbar,item,projected)||!item.complete||item.count<=0)return false;
+    GameplayEvent e{};e.kind=EventKind::drop_selected;e.value=entire?1:0;
+    if(!send(e))return false;
+    // Vanilla drop is locally projected, and correct server state may not echo.
+    // Keep no-echo projection distinct from actual server inventory and entity
+    // notifications; only explicit user action can send another drop.
+    item.count=entire?0:item.count-1;if(!item.count)item={};
+    hotbar_drop_items_[hotbar]=item;hotbar_drop_predictions_[hotbar]=true;
+    if(container_id_==0&&container_known_&&index<slot_count_){slots_[index]=item;slot_predictions_[index]=true;}
+    player_inventory_seen_[index]=false;player_inventory_known_=false;
+    return true;
+}
+bool Gameplay::server_pickup_notice(int32_t item,int32_t player,int32_t amount){
+    if(item<0||player<0||amount<=0||amount>65535)return false;
+    pickup_notice_={item,player,amount,true};return true;
 }
 bool Gameplay::attack_entity(int32_t id,double reach){
     if(!ready_||confirm_pending_||!std::isfinite(reach)||reach<0||reach>3.0)return false;
@@ -347,56 +540,135 @@ bool Gameplay::receive_chat(const std::string&s){
     if(chat_.size()>=max_chat)chat_.erase(chat_.begin());
     chat_.push_back(s);return true;
 }
-bool Gameplay::open_container(int32_t id,int32_t state,size_t n){
-    if(id<0||state<0||n==0||n>max_slots)return false;
-    container_id_=id;container_state_=state;slot_count_=n;container_known_=false;click_pending_=false;
+void Gameplay::update_chest_player_slot(size_t slot,ItemStack item,bool projected){
+    if(!ordinary_container()||slot<generic_chest_slots_||slot>=slot_count_)return;
+    size_t index=9+slot-generic_chest_slots_;
+    player_inventory_[index]=item;player_inventory_seen_[index]=!projected;
+    if(index>=36)hotbar_drop_predictions_[index-36]=false;
+    player_inventory_known_=std::all_of(player_inventory_seen_.begin(),player_inventory_seen_.end(),[](bool v){return v;});
+}
+void Gameplay::reconcile_chest_player_slot(size_t slot,ItemStack item){
+    if(!ordinary_container()||slot<9||slot>44)return;
+    size_t active=generic_chest_slots_+slot-9;
+    if(!same_stack(slots_[active],item)){container_known_=false;clear_predictions();}
+    slots_[active]=item;slot_predictions_[active]=false;
+}
+bool Gameplay::open_container(int32_t id,int32_t state,size_t n,size_t chest_slots){
+    if(id<0||state<0||n==0||n>max_slots||(chest_slots&&(id==0||chest_slots<9||chest_slots>54||chest_slots%9||n!=chest_slots+36)))return false;
+    generic_chest_slots_=chest_slots;
+    container_id_=id;container_state_=state;slot_count_=n;container_known_=false;clear_predictions();
     slots_.fill(ItemStack{});cursor_={};return true;
 }
 bool Gameplay::container_snapshot(int32_t id,int32_t state,const ItemStack* values,size_t n,ItemStack cursor){
     if(id!=container_id_||id<0||state<container_state_||n!=slot_count_||!values||!valid_stack(cursor))return false;
     for(size_t i=0;i<n;++i)if(!valid_stack(values[i]))return false;
-    std::copy(values,values+n,slots_.begin());cursor_=cursor;container_state_=state;container_known_=true;click_pending_=false;
+    std::copy(values,values+n,slots_.begin());cursor_=cursor;container_state_=state;container_known_=true;clear_predictions();craft_result_known_=id==0&&n==46;
     if(id==0)player_inventory_snapshot(state,values,n);
+    else if(ordinary_container())for(size_t i=generic_chest_slots_;i<n;++i)update_chest_player_slot(i,values[i],false);
     return true;
 }
 bool Gameplay::container_slot(int32_t id,int32_t state,size_t slot,ItemStack item){
     if(id!=container_id_||id<0||state<container_state_||slot>=slot_count_||!valid_stack(item))return false;
-    slots_[slot]=item;
+    // A server correction is authoritative. If it disagrees with a projected
+    // slot, the remaining speculative state cannot safely authorize more clicks.
+    const bool isolated_drop=id==0&&slot>=36&&slot<=44&&hotbar_drop_predictions_[slot-36];
+    if(slot_predictions_[slot]&&!isolated_drop&&!same_stack(slots_[slot],item))container_known_=false;
+    slot_predictions_[slot]=false;slots_[slot]=item;
+    if(id==0&&slot==0)craft_result_known_=true;
     if(id==0)player_inventory_slot(state,slot,item);
-    if(click_pending_&&state>container_state_)click_slot_seen_=true;
+    else update_chest_player_slot(slot,item,false);
     container_state_=state;
-    if(click_slot_seen_&&click_cursor_seen_)click_pending_=false;
     return true;
 }
+bool Gameplay::prepare_craft_take(GameplayEvent&e)const{
+    if(!ready_||confirm_pending_||!crafting_result_known()||slot_count_!=46||
+       (!craft_rule_query_&&!craft_grid_query_)||!slots_[0].complete||slots_[0].count<=0||!cursor_.complete||cursor_.count!=0)return false;
+    std::array<ItemStack,4> grid{};uint8_t mask=0;int32_t single=-1;unsigned occupied=0;
+    for(size_t i=0;i<4;++i){
+        grid[i]=slots_[i+1];
+        if(!grid[i].complete||grid[i].count>1)return false;
+        if(grid[i].count){single=int32_t(i+1);++occupied;mask|=uint8_t(1u<<i);}
+    }
+    if(!occupied)return false;
+    bool grid_ok=craft_grid_query_&&craft_grid_query_(craft_grid_context_,grid,slots_[0]);
+    bool single_ok=occupied==1&&craft_rule_query_&&craft_rule_query_(craft_rule_context_,slots_[single].item,slots_[0].item,slots_[0].count);
+    if(!grid_ok&&!single_ok)return false;
+    e={};e.kind=EventKind::click_slot;e.container=0;e.state=container_state_;e.slot=0;
+    e.slot_item=slots_[0];e.carried=cursor_;e.craft_rule_verified=true;
+    if(grid_ok){e.craft_input_mask=mask;e.craft_grid=grid;}
+    else {e.craft_input_slot=single;e.craft_input=slots_[single];}
+    ItemStack result{};return predict_craft_take(e,result);
+}
+bool Gameplay::can_take_crafting_result()const{GameplayEvent e{};return prepare_craft_take(e);}
 bool Gameplay::request_click(int32_t slot,int32_t button,int32_t mode){
-    // Basic pickup only; unsupported item component prediction and other click modes fail closed.
-    if(!ready_||confirm_pending_||!container_known_||click_pending_||container_id_<0||slot<0||size_t(slot)>=slot_count_||
-       (button!=0&&button!=1)||mode!=0||!slots_[slot].complete||!cursor_.complete)return false;
+    if(slot==0&&container_id_==0){
+        GameplayEvent e{};ItemStack result{};
+        if(button!=0||mode!=0||!prepare_craft_take(e)||!predict_craft_take(e,result)||!send(e))return false;
+        uint8_t mask=e.craft_input_mask?e.craft_input_mask:uint8_t(1u<<(e.craft_input_slot-1));
+        slots_[0]={};cursor_=result;slot_predictions_[0]=true;cursor_prediction_=true;
+        for(size_t i=0;i<4;++i)if(mask&(1u<<i)){slots_[i+1]={};slot_predictions_[i+1]=true;player_inventory_seen_[i+1]=false;}
+        craft_result_known_=false;player_inventory_seen_[0]=false;
+        player_inventory_known_=false;return true;
+    }
+    if(!ready_||confirm_pending_||!container_known_||slot<0||size_t(slot)>=slot_count_||
+       (!ordinary_container()&&(container_id_!=0||slot<1||slot>44||(slot>=5&&slot<=8))))return false;
     GameplayEvent e{};e.kind=EventKind::click_slot;e.container=container_id_;e.state=container_state_;
-    e.slot=slot;e.button=button;e.mode=mode;e.slot_item=slots_[slot];e.carried=cursor_;
-    if(!send(e))return false;
-    click_pending_=true;click_slot_seen_=false;click_cursor_seen_=false;return true;
+    e.slot=slot;e.button=button;e.mode=mode;e.slot_item=slots_[slot];e.carried=cursor_;e.generic_chest_slots=uint16_t(generic_chest_slots_);
+    if(e.slot_item.count&&e.carried.count&&e.slot_item.item==e.carried.item&&stack_limit_query_)
+        e.stack_limit=stack_limit_query_(stack_limit_context_,e.slot_item.item);
+    ItemStack slot_after{},cursor_after{};
+    if(!predict_player_click(e,slot_after,cursor_after)||!send(e))return false;
+    // 779 uses client prediction, not the pre-1.17 click ACK protocol.
+    // Store only bounded projection, no receipt or state ID is fabricated.
+    slots_[slot]=slot_after;cursor_=cursor_after;
+    if(container_id_==0&&slot>=36&&slot<=44)hotbar_drop_predictions_[slot-36]=false;
+    slot_predictions_[slot]=true;cursor_prediction_=true;
+    if(container_id_==0){player_inventory_seen_[slot]=false;player_inventory_known_=false;}
+    else update_chest_player_slot(size_t(slot),slot_after,true);
+    // Crafting input changes may change slot0; server must provide result.
+    // We never invent recipe output or infer it from input IDs alone.
+    if(container_id_==0&&slot>=1&&slot<=4){craft_result_known_=false;slot_predictions_[0]=false;player_inventory_seen_[0]=false;}
+    return true;
 }
 bool Gameplay::server_cursor(ItemStack item){
     if(container_id_<0||!valid_stack(item))return false;
-    cursor_=item;if(click_pending_)click_cursor_seen_=true;
-    if(click_slot_seen_&&click_cursor_seen_)click_pending_=false;
-    return true;
+    if(cursor_prediction_&&!same_stack(cursor_,item))container_known_=false;
+    cursor_=item;cursor_prediction_=false;return true;
 }
 bool Gameplay::invalidate_container(int32_t id){
     if(id==0)invalidate_player_inventory();
     if(id!=container_id_||id<0)return false;
-    container_known_=false;click_pending_=false;return true;
+    container_known_=false;clear_predictions();return true;
 }
 bool Gameplay::player_inventory_snapshot(int32_t state,const ItemStack* items,size_t count){
     if(state<0||!items||count!=player_inventory_.size()||(player_inventory_known_&&state<player_inventory_state_))return false;
     for(size_t i=0;i<count;++i)if(!valid_stack(items[i]))return false;
     std::copy(items,items+count,player_inventory_.begin());
-    player_inventory_state_=state;player_inventory_known_=true;return true;
+    player_inventory_state_=state;player_inventory_known_=true;player_inventory_seen_.fill(true);hotbar_drop_predictions_.fill(false);
+    if(ordinary_container())for(size_t i=9;i<=44;++i)reconcile_chest_player_slot(i,items[i]);
+    return true;
 }
 bool Gameplay::player_inventory_slot(int32_t state,size_t slot,ItemStack item){
-    if(!player_inventory_known_||state<player_inventory_state_||slot>=player_inventory_.size()||!valid_stack(item))return false;
-    player_inventory_[slot]=item;player_inventory_state_=state;return true;
+    if(state<player_inventory_state_||slot>=player_inventory_.size()||!valid_stack(item))return false;
+    player_inventory_[slot]=item;player_inventory_seen_[slot]=true;player_inventory_state_=state;
+    reconcile_chest_player_slot(slot,item);
+    if(slot>=36&&slot<=44)hotbar_drop_predictions_[slot-36]=false;
+    player_inventory_known_=std::all_of(player_inventory_seen_.begin(),player_inventory_seen_.end(),[](bool v){return v;});return true;
+}
+bool Gameplay::server_player_inventory_slot(size_t slot,ItemStack item){
+    if(slot>=player_inventory_.size()||!valid_stack(item))return false;
+    player_inventory_[slot]=item;player_inventory_seen_[slot]=true;
+    if(slot>=36&&slot<=44)hotbar_drop_predictions_[slot-36]=false;
+    // Without a state ID we cannot authorize clicks using the changed menu state.
+    if(container_id_==0){if(slot<slot_count_)slots_[slot]=item;container_known_=false;clear_predictions();}
+    else reconcile_chest_player_slot(slot,item);
+    return true;
+}
+void Gameplay::invalidate_player_inventory_slot(size_t slot){
+    if(slot>=player_inventory_.size())return;
+    player_inventory_seen_[slot]=false;player_inventory_known_=false;
+    if(slot>=36&&slot<=44)hotbar_drop_predictions_[slot-36]=false;
+    if(container_id_==0||(ordinary_container()&&slot>=9&&slot<=44)){container_known_=false;clear_predictions();}
 }
 bool Gameplay::request_close_container(){
     if(!ready_||confirm_pending_||container_id_<0)return false;
@@ -406,7 +678,7 @@ bool Gameplay::request_close_container(){
 }
 bool Gameplay::server_close_container(int32_t id){
     if(id!=container_id_||id<0)return false;
-    container_id_=-1;container_state_=0;slot_count_=0;container_known_=false;click_pending_=false;
+    container_id_=-1;container_state_=0;slot_count_=0;generic_chest_slots_=0;container_known_=false;clear_predictions();
     slots_.fill(ItemStack{});cursor_={};return true;
 }
 void Gameplay::advance_entities(double elapsed){
@@ -442,6 +714,14 @@ bool Gameplay::move_entity(int32_t id,Vec3 delta){
     Vec3 p{it->position.x+delta.x,it->position.y+delta.y,it->position.z+delta.z};
     if(!valid(p))return false;
     EntityState next=*it;next.position=p;return upsert_entity(next);
+}
+bool Gameplay::server_entity_motion(int32_t id,Vec3 velocity,bool additive){
+    if(!finite(velocity)||std::abs(velocity.x)>4096||std::abs(velocity.y)>4096||std::abs(velocity.z)>4096)return false;
+    auto e=std::find_if(entities_.begin(),entities_.end(),[&](const EntityState& x){return x.id==id;});
+    if(e==entities_.end()||(additive&&!e->velocity_known))return false;
+    if(additive)velocity={e->velocity.x+velocity.x,e->velocity.y+velocity.y,e->velocity.z+velocity.z};
+    if(!finite(velocity)||std::abs(velocity.x)>4096||std::abs(velocity.y)>4096||std::abs(velocity.z)>4096)return false;
+    e->velocity=velocity;e->velocity_known=true;return true;
 }
 bool Gameplay::remove_entity(int32_t id){
     auto it=std::find_if(entities_.begin(),entities_.end(),[&](const EntityState&e){return e.id==id;});

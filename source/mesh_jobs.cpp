@@ -3,7 +3,7 @@
 namespace mc {
 bool MeshJobQueue::submit(MeshJob&& job) {
     std::lock_guard<MeshQueueMutex> l(m_);
-    if(stopped_||!job.snapshot.valid()||job.snapshot.states.capacity()>18u*18u*18u||!job.generation) return false;
+    if(stopped_||!job.snapshot.valid()||(job.snapshot.states.capacity()>18u*18u*18u||job.snapshot.fluid_cells.capacity()>18u*18u*18u||job.snapshot.light.cells.capacity()>18u*18u*18u)||!job.generation) return false;
     auto pos=job.snapshot.pos;
     auto it=std::find_if(pending_.begin(),pending_.end(),[&](const MeshJob& j){return equal(j.snapshot.pos,pos);});
     if(it!=pending_.end()&&it->generation>=job.generation) return false;

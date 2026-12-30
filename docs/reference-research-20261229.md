@@ -34,6 +34,6 @@ Retain C++17/libctru/Citro3D. Generate compact version-specific packets and regi
 3. Local authorized server status, login/configuration/play state fixtures, then read/render a real chunk.
 4. Establish legitimate application authentication eligibility early; verify TLS and credential storage.
 5. Controlled gameplay tests, resource packs, Fabric server-only mods, NeoForge/Fabric custom payload fixtures, selected representative client-required mods.
-6. Physical 400x240 frame time and high-water memory tests; aim 30 FPS, 124 MiB application mode, not guaranteed.
+6. Physical 400x240 frame time and high-water memory tests; aim 30 FPS, 178 MiB application mode, not guaranteed.
 
 Limitations: no repository checkout, exhaustive source audit, dependency build, auth approval, physical tests or license decision in this research pass.

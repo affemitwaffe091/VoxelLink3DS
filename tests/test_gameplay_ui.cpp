@@ -13,11 +13,13 @@ int main(){
     Gameplay g;g.spawn({.5,1,.5});
     auto view=inventory_view(g,false);assert(view.count==9&&view.cells[0].selected&&!view.cells[0].known);
     assert(touch_cell(view,319,239)->slot==44&&touch_cell(view,320,239)==nullptr);
+    assert(g.server_player_inventory_slot(36,{7,4,true}));
+    view=inventory_view(g,false);assert(view.cells[0].known&&view.cells[0].item.count==4&&!view.cells[1].known);
     ItemStack slots[46]{};slots[0]={3,1,true};slots[1]={2,4,true};slots[36]={1,1,true};
     assert(g.open_container(0,0,46)&&g.container_snapshot(0,0,slots,46));
     view=inventory_view(g,true);assert(view.count==41&&view.crafting_preview);
-    auto hit=touch_cell(view,8,2);assert(hit&&hit->slot==1&&hit->item.count==4&&!hit->actionable);
-    hit=touch_cell(view,45,2);assert(hit&&hit->kind==UiCellKind::craft_output&&hit->slot==0&&!hit->actionable);
+    auto hit=touch_cell(view,8,2);assert(hit&&hit->slot==1&&hit->item.count==4&&hit->actionable);
+    hit=touch_cell(view,89,2);assert(hit&&hit->kind==UiCellKind::craft_output&&hit->slot==0&&!hit->actionable);
     hit=touch_cell(view,8,31);assert(hit&&hit->slot==9&&hit->actionable);
     assert(g.open_container(3,0,2));view=inventory_view(g,true);
     assert(view.remote_menu&&!view.crafting_preview&&touch_cell(view,8,2)==nullptr&&!touch_cell(view,8,31)->actionable);

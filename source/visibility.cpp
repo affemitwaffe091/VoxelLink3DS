@@ -34,6 +34,18 @@ bool SectionFrustum::visible(SectionPos pos) const noexcept {
     }
     return true;
 }
+bool SectionFrustum::visible_local_box(SectionPos pos,const std::array<double,3>& lo,const std::array<double,3>& hi)const noexcept{
+    if(!valid_)return true;
+    for(unsigned i=0;i<3;++i)if(!std::isfinite(lo[i])||!std::isfinite(hi[i])||lo[i]>hi[i])return true;
+    const double x=double(pos.x)*16+(lo[0]+hi[0])*.5-x_;
+    const double y=double(pos.y)*16+(lo[1]+hi[1])*.5-y_;
+    const double z=double(pos.z)*16+(lo[2]+hi[2])*.5-z_;
+    for(auto p:planes_){
+        const double radius=.5*((hi[0]-lo[0])*std::abs(p.x)+(hi[1]-lo[1])*std::abs(p.y)+(hi[2]-lo[2])*std::abs(p.z));
+        if(p.x*x+p.y*y+p.z*z+p.d+radius < -1e-8*(1+radius))return false;
+    }
+    return true;
+}
 double section_distance_squared(SectionPos pos,const ViewCamera& c) noexcept {
     double x=double(pos.x)*16+8-c.x,y=double(pos.y)*16+8-c.y,z=double(pos.z)*16+8-c.z;
     return x*x+y*y+z*z;

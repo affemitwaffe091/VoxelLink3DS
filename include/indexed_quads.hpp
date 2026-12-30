@@ -20,6 +20,11 @@ PairedColorVertex pair_color_vertex(CompactVertex) noexcept;
 struct PairedPositionVertex {float xy,z,rg,ba,u,v;};
 static_assert(sizeof(PairedPositionVertex)==24&&offsetof(PairedPositionVertex,rg)==8&&offsetof(PairedPositionVertex,u)==16,"paired position GPU_FLOAT ABI");
 bool pair_position_vertex(CompactVertex,PairedPositionVertex&) noexcept;
+// All groups aligned: short4 starts at 0, ubyte4 at 8, short2 at 12.
+struct AlignedShortVertex {std::int16_t x,y,z,pad;std::uint8_t r,g,b,a;std::int16_t u,v;};
+static_assert(sizeof(AlignedShortVertex)==16&&offsetof(AlignedShortVertex,r)==8&&offsetof(AlignedShortVertex,u)==12,"aligned mixed vertex ABI");
+bool aligned_short_vertex(CompactVertex,AlignedShortVertex&) noexcept;
+bool precise_aligned_short_vertex(CompactVertex,AlignedShortVertex&) noexcept;
 // CPU source remains six-corner mesh; GPU allocation is four float verts.
 constexpr std::size_t indexed_float_bytes(std::size_t source_vertices) noexcept{
  return source_vertices/6*4*sizeof(TexturedVertex);

@@ -14,7 +14,7 @@ fixture = pathlib.Path(sys.argv[1]).resolve()
 tex3ds = sys.argv[2] if len(sys.argv)>2 else "/opt/devkitpro/tools/bin/tex3ds"
 with tempfile.TemporaryDirectory() as d:
     p = pathlib.Path(d)
-    for side in (32, 256, 512):
+    for side in (32, 256, 512, 1024):
         subprocess.run([str(fixture), str(side), str(p/"cpu"), str(p/"gpu")], check=True)
         pixels=(p/"cpu").read_bytes()
         rows=b"".join(b"\0"+pixels[y*side*4:(y+1)*side*4] for y in range(side))

@@ -22,7 +22,7 @@ for i,p in enumerate(loads):
 deps={x for x in struct.unpack_from('<48Q',ex,0x40) if x}
 expected={0x0004013000000000|n for n in (0x2402,0x1702,0x1c02,0x1d02,0x3302,0x2e02,0x2f02)}
 assert deps==expected
-assert ex[0x20c:0x20f]==bytes([3,1,4])
+assert ex[0x20c:0x20f]==bytes([3,2,4])
 assert 0x18<=ex[0x20f]<=0x3f, f"Out-of-range ordinary userland main priority: {ex[0x20f]:#x}"
 assert ex[0x20f]==0x30, "Expected documented default ordinary main priority"
 print('ELF entry/segments, exheader addresses/sizes and ordinary dependency/CPU declarations PASS; no physical startup inferred')

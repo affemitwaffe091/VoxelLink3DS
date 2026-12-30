@@ -30,6 +30,7 @@ public:
     // False means caller must transactionally rebuild or choose another representation.
     bool try_set_existing(std::size_t i,BlockState value) noexcept;
     std::size_t bytes() const noexcept;
+    bool same_values(const Section&) const noexcept;
     unsigned bits() const noexcept { return bits_; }
     std::size_t palette_size() const noexcept { return palette_.size(); }
     // Conservative palette summary; stale but unused palette states may make

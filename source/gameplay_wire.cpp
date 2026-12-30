@@ -7,9 +7,9 @@
 
 namespace mc {
 namespace {
-constexpr uint32_t sb_attack=1,sb_click=18,sb_close=19,sb_action=41,sb_punch=46,sb_held=54,sb_use_block=66;
-constexpr uint32_t cb_add=1,cb_block_ack=5,cb_close=18,cb_content=19,cb_slot=21,cb_move=55,cb_move_rot=56,cb_rotate=58,
-                   cb_open=61,cb_remove=79,cb_cursor=99,cb_health=107,cb_held=108,cb_chat=125,cb_teleport=129;
+constexpr uint32_t sb_attack=1,sb_client_command=12,sb_click=18,sb_close=19,sb_interact=26,sb_action=41,sb_punch=46,sb_held=54,sb_use_block=66,sb_use_item=67;
+constexpr uint32_t cb_add=1,cb_impulse=2,cb_block_ack=5,cb_close=18,cb_content=19,cb_slot=21,cb_position_sync=36,cb_move=55,cb_move_rot=56,cb_rotate=58,
+                   cb_open=61,cb_remove=79,cb_cursor=99,cb_motion=104,cb_experience=106,cb_health=107,cb_held=108,cb_player_inventory=111,cb_chat=125,cb_pickup=128,cb_teleport=129;
 constexpr double border=29999984.0;
 using WR=GameplayWireResult;
 void put_be(Bytes&b,uint64_t value,unsigned n){for(unsigned i=n;i>0;--i)b.push_back(uint8_t(value>>((i-1)*8)));}
@@ -24,6 +24,21 @@ bool hashed(Bytes&b,ItemStack item){
     if(!item.complete||item.count<0||item.count>65535||item.item>INT32_MAX||(item.count==0)!=(item.item==0))return false;
     b.push_back(item.count?1:0);
     if(item.count){put_var(b,item.item);put_var(b,uint32_t(item.count));put_var(b,0);put_var(b,0);}
+    return true;
+}
+// Independently implemented factual 779 LP vector format. Two low bytes
+// precede a big-endian upper32; scale low2/ext flag, then 3×15-bit axes.
+// This client accepts finite decoder-local velocity/interaction ranges only.
+bool put_lpvec(Bytes& out,Vec3 v){
+    const double m=std::max({std::abs(v.x),std::abs(v.y),std::abs(v.z)});
+    if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||m>4096)return false;
+    if(m<1.0/32766){out.push_back(0);return true;}
+    const uint32_t scale=uint32_t(std::ceil(m));
+    uint64_t bits=scale&3u;if(scale>=4)bits|=4;
+    const double axis[]={v.x,v.y,v.z};
+    for(unsigned i=0;i<3;++i){const auto q=uint64_t(std::lround(16383.0*(1.0+axis[i]/scale)));bits|=q<<(3+15*i);}
+    out.push_back(uint8_t(bits));out.push_back(uint8_t(bits>>8));put_be(out,bits>>16,4);
+    if(scale>=4)put_var(out,scale>>2);
     return true;
 }
 struct Reader {
@@ -43,7 +58,16 @@ struct Reader {
         uint64_t n;if(!be(n,2)||n>max||n>b.size()-p)return false;
         s.assign(reinterpret_cast<const char*>(b.data()+p),size_t(n));p+=size_t(n);return true;
     }
-    bool lpvec(){uint8_t a;if(!byte(a))return false;if(!a)return true;if(!skip(5))return false;uint32_t scale=0;return !(a&4)||var(scale);}
+    bool lpvec(Vec3& v){
+        uint8_t low=0,next=0;if(!byte(low))return false;if(!low){v={};return true;}
+        uint64_t upper=0;if(!byte(next)||!be(upper,4))return false;
+        uint32_t scale=low&3u,extension=0;
+        if(low&4){if(!positive(extension)||!extension||extension>1024)return false;scale+=extension*4;}
+        if(!scale||scale>4096)return false;
+        const uint64_t word=(upper<<16)|(uint64_t(next)<<8)|low;
+        double axis[3]{};for(unsigned i=0;i<3;++i){const uint64_t q=(word>>(3+15*i))&32767u;axis[i]=(double(std::min(q,uint64_t(32766)))/16383.0-1.0)*scale;}
+        v={axis[0],axis[1],axis[2]};return true;
+    }
 };
 bool read_delta(Reader&r,Vec3&v){
     int32_t x,y,z;if(!r.short_s(x)||!r.short_s(y)||!r.short_s(z))return false;
@@ -91,6 +115,18 @@ bool read_chat(Reader&r,std::string&plain){
     return r.byte(root)&&root>0&&root<=12&&skip_nbt(r,root,0,nodes,&plain)&&r.p-start<=65536;
 }
 }
+bool encode_owner_local_chat779(const std::string& message,uint64_t epoch_ms,uint64_t salt,Bytes& payload){
+    // Deliberately ASCII subset for current in-app keyboard and bounded QA.
+    // Timestamp and salt supplied by caller; no invented signing context.
+    if(message.empty()||message.size()>256||message[0]=='/'||!epoch_ms||epoch_ms>INT64_MAX)return false;
+    for(unsigned char c:message)if(c<32||c>126)return false;
+    Bytes out;put_var(out,uint32_t(message.size()));out.insert(out.end(),message.begin(),message.end());
+    put_be(out,epoch_ms,8);put_be(out,salt,8);
+    out.push_back(0); // absent optional signature (legitimate local server only)
+    put_var(out,0); // exact empty LastSeen offset
+    out.insert(out.end(),{0,0,0,1}); // empty 20-bit bitmap; actual empty checksum1
+    payload.swap(out);return true;
+}
 bool encode_gameplay779(const GameplayEvent&e,uint32_t&id,Bytes&payload){
     Bytes out;uint32_t packet=0;
     switch(e.kind){
@@ -99,9 +135,25 @@ bool encode_gameplay779(const GameplayEvent&e,uint32_t&id,Bytes&payload){
         packet=sb_held;put_be(out,uint32_t(e.value),2);break;
     case EventKind::dig_start:case EventKind::dig_cancel:case EventKind::dig_finish:
         if(!e.hit.hit||uint8_t(e.hit.face)>5||e.sequence<0)return false;
-        packet=sb_action;put_var(out,e.kind==EventKind::dig_start?0:e.kind==EventKind::dig_cancel?1:2);
+        packet=sb_action;put_var(out,e.kind==EventKind::dig_start?0:e.kind==EventKind::dig_cancel?2:3);
         if(!block_position(out,e.hit.block))return false;
         out.push_back(uint8_t(e.hit.face));put_var(out,uint32_t(e.sequence));break;
+    case EventKind::drop_selected:
+        if(e.value!=0&&e.value!=1)return false;
+        // These are non-block actions, not block prediction sequences.
+        packet=sb_action;put_var(out,e.value?4:5);put_be(out,0,8);out.push_back(0);put_var(out,0);break;
+    case EventKind::use_item:
+        if(e.value<0||e.value>1||e.sequence<0)return false;
+        packet=sb_use_item;put_var(out,uint32_t(e.value));put_var(out,uint32_t(e.sequence));
+        if(!put_float(out,e.player.yaw)||!put_float(out,e.player.pitch))return false;
+        break;
+    case EventKind::release_item:
+        packet=sb_action;put_var(out,6);put_be(out,0,8);out.push_back(0);put_var(out,0);break;
+    case EventKind::interact_entity:
+        if(e.value<0||e.button<0||e.button>1||e.mode<0||e.mode>1||std::abs(e.entity_offset.x)>4||std::abs(e.entity_offset.y)>4||std::abs(e.entity_offset.z)>4)return false;
+        packet=sb_interact;put_var(out,uint32_t(e.value));put_var(out,uint32_t(e.button));
+        if(!put_lpvec(out,e.entity_offset))return false;
+        out.push_back(uint8_t(e.mode));break;
     case EventKind::use_block:{
         if(!e.hit.hit||uint8_t(e.hit.face)>5||e.sequence<0||(e.value!=0&&e.value!=1))return false;
         packet=sb_use_block;put_var(out,uint32_t(e.value));
@@ -116,18 +168,28 @@ bool encode_gameplay779(const GameplayEvent&e,uint32_t&id,Bytes&payload){
         if(e.value<0)return false;
         packet=sb_attack;put_var(out,uint32_t(e.value));break;
     case EventKind::punch: packet=sb_punch;break;
+    case EventKind::respawn: packet=sb_client_command;put_var(out,0);break; // PERFORM_RESPAWN
     case EventKind::close_container:
         if(e.container<0)return false;
         packet=sb_close;put_var(out,uint32_t(e.container));break;
-    case EventKind::click_slot:
-        // Only ordinary unrestricted player inventory slots, entire-stack left pickup/placement,
-        // zero component patch, one side empty. No speculative state mutation.
-        if(e.container!=0||e.state<0||e.slot<9||e.slot>44||e.button!=0||e.mode!=0||
-           (e.slot_item.count==0)==(e.carried.count==0))return false;
-        packet=sb_click;put_var(out,0);put_var(out,uint32_t(e.state));put_be(out,uint32_t(e.slot),2);
-        out.push_back(0);put_var(out,0);put_var(out,1);put_be(out,uint32_t(e.slot),2);
-        if(!hashed(out,e.carried)||!hashed(out,e.slot_item))return false;
-        break;
+    case EventKind::click_slot:{
+        ItemStack slot_after{},cursor_after{};
+        if(e.container==0&&e.slot==0){
+            if(!predict_craft_take(e,cursor_after))return false;
+            packet=sb_click;put_var(out,0);put_var(out,uint32_t(e.state));put_be(out,0,2);
+            uint8_t mask=e.craft_input_mask?e.craft_input_mask:uint8_t(1u<<(e.craft_input_slot-1));
+            unsigned changed=1;for(unsigned i=0;i<4;++i)if(mask&(1u<<i))++changed;
+            out.push_back(0);put_var(out,0);put_var(out,changed);
+            put_be(out,0,2);if(!hashed(out,ItemStack{}))return false;
+            for(unsigned i=0;i<4;++i)if(mask&(1u<<i)){put_be(out,i+1,2);if(!hashed(out,ItemStack{}))return false;}
+            if(!hashed(out,cursor_after))return false;
+            break;
+        }
+        if(!predict_player_click(e,slot_after,cursor_after))return false;
+        packet=sb_click;put_var(out,uint32_t(e.container));put_var(out,uint32_t(e.state));put_be(out,uint32_t(e.slot),2);
+        out.push_back(uint8_t(e.button));put_var(out,0);put_var(out,1);put_be(out,uint32_t(e.slot),2);
+        if(!hashed(out,slot_after)||!hashed(out,cursor_after))return false;
+        break;}
     // 779 removed Swing; chat authentication/signatures and other unsupported clicks stay separate.
     default:return false;
     }
@@ -143,9 +205,34 @@ GameplayWireResult GameplayWire779::apply(uint32_t id,const Bytes& payload,Gamep
     }
     if(id==cb_add){
         EntityState e{};uint8_t head=0;uint32_t data=0;
-        if(!r.positive(a)||!r.skip(16)||!r.positive(b)||!r.vec(e.position)||!r.lpvec()||
+        if(!r.positive(a)||!r.skip(16)||!r.positive(b)||!r.vec(e.position)||!r.lpvec(e.velocity)||
            !r.byte(p)||!r.byte(y)||!r.byte(head)||!r.var(data)||!r.end())return WR::malformed;
-        e.id=int32_t(a);e.type=b;e.pitch=signed_angle(p);e.yaw=angle(y);
+        e.id=int32_t(a);e.type=b;e.pitch=signed_angle(p);e.yaw=angle(y);e.head_yaw=angle(head);e.velocity_known=true;
+        return g.upsert_entity(e)?WR::handled:WR::limit;
+    }
+    if(id==cb_motion||id==cb_impulse){
+        Vec3 motion{};if(!r.positive(a)||!r.lpvec(motion)||!r.end())return WR::malformed;
+        return g.server_entity_motion(int32_t(a),motion,id==cb_impulse)?WR::handled:WR::ignored;
+    }
+    if(id==cb_position_sync){
+        Vec3 pos{};float yaw=0,pitch=0,head=0;bool ground=false;
+        if(!r.positive(a)||!r.positive(b))return WR::malformed;
+        if(b==0){if(!r.vec(pos))return WR::malformed;}
+        else if(b==1){
+            uint32_t count=0;if(!r.positive(count)||!count||count>64)return WR::limit;
+            uint32_t previous=0;
+            for(uint32_t i=0;i<count;++i){
+                uint32_t tick=0;
+                if(!r.vec(pos)||!r.positive(tick)||tick>1200||(i&&tick<previous))return WR::malformed;
+                previous=tick;
+            }
+            bool immediate;if(!r.boolean(immediate))return WR::malformed;
+        }else return WR::unsupported;
+        if(!r.fp(yaw)||!r.fp(pitch)||!r.fp(head)||!r.boolean(ground)||!r.end())return WR::malformed;
+        EntityState e{};if(!find_entity(g,a,e))return WR::ignored;
+        // Exact endpoint from installed protocol codec; path timing is not
+        // locally simulated. Authoritative position independent of visual blend.
+        e.position=pos;e.yaw=yaw;e.pitch=pitch;e.head_yaw=head;e.on_ground=ground;
         return g.upsert_entity(e)?WR::handled:WR::limit;
     }
     if(id==cb_move||id==cb_move_rot||id==cb_rotate){
@@ -171,6 +258,7 @@ GameplayWireResult GameplayWire779::apply(uint32_t id,const Bytes& payload,Gamep
         // Endpoint only; interpolation/tick duration and exact fixed-point base quantization remain future work.
         e.position={e.position.x+delta.x,e.position.y+delta.y,e.position.z+delta.z};
         if(has_rot){e.yaw=angle(y);e.pitch=signed_angle(p);}
+        e.on_ground=ground;
         return g.upsert_entity(e)?WR::handled:WR::limit;
     }
     if(id==cb_teleport){
@@ -184,7 +272,15 @@ GameplayWireResult GameplayWire779::apply(uint32_t id,const Bytes& payload,Gamep
         if(rel&4)pos.z+=e.position.z;
         if(rel&8)yaw+=e.yaw;
         if(rel&16)pitch+=e.pitch;
-        e.position=pos;e.yaw=yaw;e.pitch=pitch;return g.upsert_entity(e,true)?WR::handled:WR::limit;
+        e.position=pos;e.yaw=yaw;e.pitch=pitch;e.on_ground=ground;
+        // Absolute velocity is authoritative; relative motion needs the full
+        // old velocity basis and rotation rule (do not claim a guessed value).
+        e.velocity=velocity;e.velocity_known=(rel&0x1e0)==0;
+        return g.upsert_entity(e,true)?WR::handled:WR::limit;
+    }
+    if(id==cb_pickup){
+        if(!r.positive(a)||!r.positive(b)||!r.positive(c)||!r.end())return WR::malformed;
+        return g.server_pickup_notice(int32_t(a),int32_t(b),int32_t(c))?WR::handled:WR::malformed;
     }
     if(id==cb_remove){
         if(!r.positive(a)||a>Gameplay::max_entities*4)return WR::limit;
@@ -198,10 +294,16 @@ GameplayWireResult GameplayWire779::apply(uint32_t id,const Bytes& payload,Gamep
         if(!r.positive(a)||!r.end()||a>=9)return WR::malformed;
         return g.server_held_slot(int32_t(a))?WR::handled:WR::limit;
     }
+    if(id==cb_experience){
+        PlayerVitals v=vitals_;
+        if(!r.fp(v.experience_progress)||v.experience_progress<0||v.experience_progress>1||
+           !r.positive(v.experience_level)||!r.positive(v.experience_total)||!r.end())return WR::malformed;
+        v.experience_known=true;vitals_=v;return WR::handled;
+    }
     if(id==cb_health){
-        PlayerVitals v{};if(!r.fp(v.health)||!r.positive(v.food)||!r.fp(v.saturation)||!r.end()||
+        PlayerVitals v=vitals_;if(!r.fp(v.health)||!r.positive(v.food)||!r.fp(v.saturation)||!r.end()||
             v.health<0||v.health>100000||v.food>1000||v.saturation<0||v.saturation>1000)return WR::malformed;
-        v.known=true;vitals_=v;return WR::handled;
+        v.known=true;vitals_=v;g.server_health(v.health);return WR::handled;
     }
     if(id==cb_chat){
         std::string plain;bool overlay=false;
@@ -231,7 +333,13 @@ GameplayWireResult GameplayWire779::apply(uint32_t id,const Bytes& payload,Gamep
         WR s=read_slot(r,cursor);if(s!=WR::handled){g.invalidate_container(int32_t(a));return s;}
         if(!r.end()){g.invalidate_container(int32_t(a));return WR::malformed;}
         if(a==0&&g.container_id()>0)return g.player_inventory_snapshot(int32_t(b),slots.data(),c)?WR::handled:WR::ignored;
-        if(g.container_id()!=int32_t(a)){if(!g.open_container(int32_t(a),int32_t(b),c))return WR::limit;}
+        if(g.container_id()!=int32_t(a)){
+            // Exact vanilla 779 menu registry generic_9x1 .. generic_9x6.
+            // Accept the ordinary unrestricted layout only with matching content length.
+            size_t chest=0;
+            if(a>0&&pending_container_==int32_t(a)&&pending_type_<=5&&c==9*(pending_type_+1)+36)chest=9*(pending_type_+1);
+            if(!g.open_container(int32_t(a),int32_t(b),c,chest))return WR::limit;
+        }
         if(!g.container_snapshot(int32_t(a),int32_t(b),slots.data(),c,cursor))return WR::ignored;
         if(pending_container_==int32_t(a))pending_container_=-1;
         return WR::handled;
@@ -241,6 +349,20 @@ GameplayWireResult GameplayWire779::apply(uint32_t id,const Bytes& payload,Gamep
         if(result!=WR::handled){g.invalidate_container(g.container_id());return result;}
         if(!r.end()){g.invalidate_container(g.container_id());return WR::malformed;}
         return g.server_cursor(cursor)?WR::handled:WR::ignored;
+    }
+    if(id==cb_player_inventory){
+        if(!r.positive(a))return WR::malformed;
+        // Network inventory indices are distinct from the 46-slot player menu.
+        size_t slot=0;
+        if(a<9)slot=36+a;
+        else if(a<36)slot=a;
+        else if(a<40)slot=44-a;
+        else if(a==40)slot=45;
+        else return WR::unsupported;
+        ItemStack item{};WR result=read_slot(r,item);
+        if(result!=WR::handled){g.invalidate_player_inventory_slot(slot);return result;}
+        if(!r.end()){g.invalidate_player_inventory_slot(slot);return WR::malformed;}
+        return g.server_player_inventory_slot(slot,item)?WR::handled:WR::ignored;
     }
     if(id==cb_slot){
         int32_t slot=0;ItemStack item{};

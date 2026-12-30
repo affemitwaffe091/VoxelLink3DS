@@ -36,7 +36,7 @@ AccessControlInfo:
   CanShareDeviceMemory: false
   RunnableOnSleep: false
   SpecialMemoryArrange: true
-  SystemModeExt: 124MB
+  SystemModeExt: 178MB
   CpuSpeed: 804MHz
   EnableL2Cache: true
   CanAccessCore2: true
@@ -82,7 +82,7 @@ AccessControlInfo:
     - ssl:C
 SystemControlInfo:
   SaveDataSize: 0KB
-  RemasterVersion: 11
+  RemasterVersion: 20
   StackSize: 0x40000
   Dependency:
     ac: 0x0004013000002402

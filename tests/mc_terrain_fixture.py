@@ -66,7 +66,7 @@ def action_receipt(pid,payload,active):
         if (x//16,z//16) not in active or y not in range(-64,320):return None
         if pid==41:
             d=r.read(1)
-            if kind>2 or len(d)!=1 or d[0]>5:return None
+            if kind not in (0,2,3) or len(d)!=1 or d[0]>5:return None
         elif pid==66:
             face=read_var(r.read);xyz=r.read(12);flags=r.read(2)
             if kind>1 or face>5 or len(xyz)!=12 or len(flags)!=2 or any(v>1 for v in flags):return None
@@ -107,7 +107,7 @@ def run_terrain(c,threshold,join,radius,duration,delay_ms,jitter_ms,burst,metric
         if now-last_move>20:raise RuntimeError('client movement/ready deadline exceeded')
         if select.select([c],[],[],.01)[0]:
             pid,payload=read_packet(c,threshold);metrics['rx_packets']+=1;metrics['rx_payload_bytes']+=len(payload)
-            if pid==0:confirmed|=payload==vi(42)
+            if pid==0:confirmed|=payload==vi(42)+struct.pack('>dddff',8.,64.,8.,0.,10.)
             elif pid==44:loaded|=payload==b''
             elif pid==11 and len(payload)==4:
                 rate=struct.unpack('>f',payload)[0]
@@ -121,6 +121,9 @@ def run_terrain(c,threshold,join,radius,duration,delay_ms,jitter_ms,burst,metric
                 x,y,z,yaw,pitch,flags=struct.unpack('>dddffB',payload)
                 if not all(math.isfinite(v) for v in (x,y,z,yaw,pitch)) or abs(x)>30000000 or abs(z)>30000000 or flags>3:raise RuntimeError('invalid movement')
                 center=(math.floor(x/16),math.floor(z/16));movement+=1;last_move=now
+            elif pid==13:
+                if payload:raise RuntimeError('invalid tick-end')
+                metrics['tick_end_receipts']=metrics.get('tick_end_receipts',0)+1
             elif pid==28:metrics['keepalive_receipts']+=1
             elif ready and pid in (41,66):
                 seq=action_receipt(pid,payload,active)

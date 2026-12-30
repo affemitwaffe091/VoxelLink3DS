@@ -5,7 +5,7 @@
 #include <atomic>
 using namespace mc;
 static MeshSnapshot snap(int x){MeshSnapshot s;s.pos={x,0,0};s.states.resize(18*18*18);return s;}
-static CompactMeshResult result(const MeshJob& j,std::size_t n=6){CompactMeshResult r;r.pos=j.snapshot.pos;r.generation=j.generation;r.mesh.vertices.resize(n);return r;}
+static CompactMeshResult result(const MeshJob& j,std::size_t n=6){CompactMeshResult r;r.pos=j.snapshot.pos;r.generation=j.generation;r.lod_merge=j.lod_merge;r.mesh.vertices.resize(n);return r;}
 int main(){
  CompactWorkQueue q;
  for(int i=0;i<4;i++)assert(q.submit(snap(i),i+1));
@@ -24,6 +24,11 @@ int main(){
  q.cancel({3,0,0});assert(!q.complete(result(j)));
  assert(q.take(j)&&j.generation==6);q.stop();assert(!q.reset()&&!q.complete(result(j))&&q.reset());
  assert(!q.poll(r)&&!q.take(j));
+ assert(!q.submit(snap(0),100,3));
+ assert(q.submit(snap(0),100,4)&&q.take(j)&&j.lod_merge==4);
+ assert(q.submit(snap(0),101,1));assert(!q.complete(result(j)));
+ assert(q.take(j)&&j.lod_merge==1&&j.generation==101&&q.complete(result(j)));
+ assert(q.poll(r)&&r.lod_merge==1&&r.generation==101);
  // Same queue under concurrent producer/worker flow, no artificial completion
  // shortcuts: use genuine built compact mesh and validate each generation.
  World world;TextureAtlas atlas;assert(atlas.initialize());

@@ -1,5 +1,6 @@
 #include "gameplay.hpp"
 #include <cassert>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -60,6 +61,10 @@ int main(){
     fixture.wall=true;assert(g.spawn({.5,1,.5}));advance(g,w,forward,40);
     assert(near(g.player().position.z,3.7)&&g.player().horizontal_collision);
     auto h=g.target(w);assert(h.hit&&h.block.z==4&&h.block.y==2&&h.face==Face::north&&near(h.point.z,4));
+    OutlineEdge outline[96]{};
+    assert(block_outline(w,h,outline,96)==12&&block_outline(w,h,outline,11)==0);
+    assert(near(outline[0].from.z,3.999)&&near(outline[0].to.x,1.001));
+    auto stale=h;stale.state=9;assert(block_outline(w,stale,outline,96)==0);
     assert(g.dig(EventKind::dig_start,h));auto first=receiver.events.back();
     assert(g.dig(EventKind::dig_finish,h));assert(receiver.events.back().sequence==first.sequence+1);
     assert(g.use_block(h));assert(g.swing());assert(!g.swing(2));assert(!g.select_slot(9)&&g.select_slot(7)&&g.selected_slot()==7);
@@ -70,6 +75,9 @@ int main(){
     fixture.ceiling=false;fixture.slab=true;fixture.wall=true;
     assert(g.spawn({.5,1,.5},0,27.0f));
     auto slab_hit=g.target(w);assert(slab_hit.hit&&slab_hit.block.z==2&&slab_hit.state==2);
+    assert(block_outline(w,slab_hit,outline,96)==12);
+    double max_y=0;for(size_t i=0;i<12;++i)max_y=std::max(max_y,std::max(outline[i].from.y,outline[i].to.y));
+    assert(near(max_y,1.501));
     assert(g.spawn({.5,1,.5},0,10.0f));
     auto above_slab=g.target(w);assert(above_slab.hit&&above_slab.block.z==4);
     fixture.wall=false;assert(g.spawn({.5,1,.5}));advance(g,w,forward,10);
@@ -104,26 +112,56 @@ int main(){
     assert(g.server_teleport(31,{20,5,0},45,-10));assert(receiver.events.back().kind==EventKind::teleport_confirm);
     assert(g.server_teleport(32,{1,2,3},5,8,31));assert(near(g.player().position.x,21)&&near(g.player().position.y,7)&&near(g.player().position.z,3)&&near(g.player().yaw,50)&&near(g.player().pitch,-2));
     assert(!g.server_teleport(32,{0,0,0},0,0,32));
+    assert(g.server_teleport_motion(35,{.5,1,.5},{.2,.3,.4},0,0,0));
+    assert(near(g.player().velocity.x,.2)&&near(g.player().velocity.y,.3)&&near(g.player().velocity.z,.4));
+    assert(g.server_teleport_motion(36,{0,0,0},{.1,.1,.1},90,0,1|2|4|8|16|32|64|128|256));
+    // old yaw0 to resolved90: X becomes -Z and Z becomes X before packet offset.
+    assert(near(g.player().velocity.x,-.3)&&near(g.player().velocity.y,.4)&&near(g.player().velocity.z,.3));
+    auto saved=g.player();assert(!g.server_teleport_motion(37,{0,0,0},{2,0,0},0,0,0));
+    assert(near(g.player().position.x,saved.position.x)&&near(g.player().velocity.x,saved.velocity.x));
+    assert(!g.server_teleport_motion(37,{0,0,0},{0,0,0},0,0,512));
     receiver.reject=true;assert(!g.server_teleport(33,{.5,1,.5},0,0));assert(g.update(.25,forward,w)==0);
     receiver.reject=false;assert(g.update(.05,forward,w)==1);
     assert(receiver.events[receiver.events.size()-2].kind==EventKind::teleport_confirm);
     assert(g.update(100,{},w)==5);assert(g.update(-1,{},w)==0);
     std::puts("PASS authoritative absolute/relative correction, ack retry, bounded tick backlog");
-    assert(g.open_container(2,12,3));assert(!g.request_click(0,0,0));
-    ItemStack snapshot[3]={{1,64,true},{2,2,false},{}};
-    assert(g.container_snapshot(2,12,snapshot,3));
-    assert(g.request_click(0,0,0)&&receiver.events.back().state==12);
-    assert(g.slots()[0].count==64); // no speculative edit
-    assert(!g.request_click(0,0,0)); // wait for authoritative slot state
-    assert(!g.request_click(1,0,0)&&!g.request_click(3,0,0)&&!g.request_click(0,0,1));
-    assert(!g.container_slot(2,11,0,{1,4,true}));
-    assert(g.container_slot(2,13,0,{1,4,true})&&g.slots()[0].count==4);
-    assert(!g.request_click(0,0,0));assert(g.server_cursor({}));assert(g.request_click(0,0,0));
-    ItemStack bad[3]={{1,1,true},{0,1,true},{}};
-    assert(!g.container_snapshot(2,14,bad,3)&&g.container_state()==13);
+    assert(g.open_container(0,12,46));assert(!g.request_click(9,0,0));
+    ItemStack snapshot[46]{};snapshot[9]={1,64,true};snapshot[10]={2,2,false};
+    assert(g.container_snapshot(0,12,snapshot,46));
+    assert(g.request_click(9,0,0)&&receiver.events.back().state==12);
+    assert(g.slots()[9].count==0&&g.cursor().count==64&&g.slot_predicted(9)&&g.cursor_predicted());
+    assert(!g.player_inventory_slot_known(9)); // don't report projection as an observed server slot
+    assert(!g.request_click(10,0,0)&&!g.request_click(46,0,0)&&!g.request_click(9,0,1));
+    assert(g.request_click(9,0,0)&&receiver.events.back().state==12); // no echo required
+    assert(g.slots()[9].count==64&&g.cursor().count==0);
+    assert(!g.container_slot(0,11,9,{1,4,true}));
+    assert(g.container_slot(0,13,9,{1,4,true})&&g.slots()[9].count==4);
+    assert(!g.container_known()&&!g.request_click(9,0,0)); // correction invalidates further prediction
+    assert(g.server_cursor({}));
+    snapshot[9]={1,4,true};assert(g.container_snapshot(0,14,snapshot,46));
+    assert(g.container_known()&&!g.slot_predicted(9)&&!g.cursor_predicted());
+    ItemStack bad[46]{};bad[9]={0,1,true};
+    assert(!g.container_snapshot(0,15,bad,46)&&g.container_state()==14);
+    receiver.reject=true;assert(!g.request_click(9,0,0)&&g.slots()[9].count==4);receiver.reject=false;
     assert(g.request_close_container()&&g.container_id()==-1);
+    assert(g.server_held_slot(0)&&!g.drop_selected());
+    assert(g.server_player_inventory_slot(36,{7,3,true})&&g.drop_selected());
+    assert(receiver.events.back().kind==EventKind::drop_selected&&receiver.events.back().value==0);
+    assert(g.player_inventory()[36].count==3&&!g.player_inventory_slot_known(36));
+    ItemStack projectedItem{};bool projectedFlag=false;
+    assert(g.hotbar_item(0,projectedItem,projectedFlag)&&projectedFlag&&projectedItem.count==2);
+    assert(g.drop_selected(true)&&receiver.events.back().value==1);
+    assert(g.hotbar_item(0,projectedItem,projectedFlag)&&projectedFlag&&projectedItem.count==0&&!g.drop_selected());
+    assert(g.server_player_inventory_slot(36,{7,1,true}));
+    assert(g.hotbar_item(0,projectedItem,projectedFlag)&&!projectedFlag&&projectedItem.count==1);
+    ItemStack dropWindow[46]{};dropWindow[36]={7,3,true};
+    assert(g.open_container(0,20,46)&&g.container_snapshot(0,20,dropWindow,46));
+    assert(g.drop_selected()&&g.slots()[36].count==2&&g.slot_predicted(36));
+    assert(g.container_slot(0,21,36,{7,3,true})&&g.container_known()&&!g.slot_predicted(36));
+    assert(g.server_pickup_notice(123,456,1)&&g.pickup_notice().amount==1);
+    assert(!g.server_pickup_notice(123,456,0)&&g.pickup_notice().amount==1);
     assert(!g.open_container(2,0,Gameplay::max_slots+1));
-    std::puts("PASS authoritative container state and bounded click intent");
+    std::puts("PASS bounded click projection, no-echo chaining, authoritative correction and resync");
     assert(g.spawn({.5,1,.5}));
     assert(g.upsert_entity({1,7,{1,1,1},0,0}));
     assert(g.attack_entity(1));assert(g.move_entity(1,{8,0,0}));assert(!g.attack_entity(1));

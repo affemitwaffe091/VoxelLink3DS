@@ -12,6 +12,20 @@ bool pair_position_vertex(CompactVertex c,PairedPositionVertex& out) noexcept{
  auto f=pair_color_vertex(c);
  out={float(y==256?-x-1:x*256+y),f.z,f.rg,f.ba,f.u,f.v};return true;
 }
+bool aligned_short_vertex(CompactVertex c,AlignedShortVertex& out) noexcept{
+ if(c.pad!=0&&c.pad!=1)return false;
+ const int scale=c.pad==1?1:16;
+ int x=int(c.x)*scale,y=int(c.y)*scale,z=int(c.z)*scale;
+ if(x<0||x>256||y<0||y>256||z<0||z>256||c.u<0||c.v<0)return false;
+ out={std::int16_t(x),std::int16_t(y),std::int16_t(z),0,c.r,c.g,c.b,c.a,c.u,c.v};return true;
+}
+bool precise_aligned_short_vertex(CompactVertex c,AlignedShortVertex& out)noexcept{
+ if(c.pad<0||c.pad>2)return false;
+ const int scale=c.pad==2?1:c.pad==1?16:256;
+ int x=int(c.x)*scale,y=int(c.y)*scale,z=int(c.z)*scale;
+ if(x< -256||x>4352||y< -256||y>4352||z< -256||z>4352||c.u<0||c.v<0)return false;
+ out={std::int16_t(x),std::int16_t(y),std::int16_t(z),0,c.r,c.g,c.b,c.a,c.u,c.v};return true;
+}
 namespace {
 bool equal(CompactVertex a,CompactVertex b) noexcept {
  return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a&&a.u==b.u&&a.v==b.v&&a.pad==b.pad;

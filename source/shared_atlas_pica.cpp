@@ -4,10 +4,13 @@
 #include "atlas_shader_shbin.h"
 #include "paired_color_shader_shbin.h"
 #include "paired_position_shader_shbin.h"
+#include "aligned_short_shader_shbin.h"
+#include "aligned_precise_shader_shbin.h"
 #include <cstring>
 namespace mc {
 bool SharedAtlasPica::initialize(const TextureAtlas& a,AtlasVertexPath path,bool sample_texture,bool bind_without_sample,AtlasSampleProbe probe,std::size_t mesh_cap){
- if(shader_||!a.side()||mesh_cap<8u*1024u*1024u||mesh_cap>16u*1024u*1024u)return false;
+ constexpr std::size_t mib=1024u*1024u;
+ if(shader_||!a.side()||(mesh_cap!=8*mib&&mesh_cap!=12*mib&&mesh_cap!=16*mib&&mesh_cap!=24*mib&&mesh_cap!=32*mib&&mesh_cap!=48*mib))return false;
  mesh_cap_=mesh_cap;
  if(probe!=AtlasSampleProbe::normal&&(!sample_texture||path!=AtlasVertexPath::float32))return false;
  path_=path;sample_texture_=sample_texture;bind_without_sample_=bind_without_sample;probe_=probe;
@@ -16,8 +19,8 @@ bool SharedAtlasPica::initialize(const TextureAtlas& a,AtlasVertexPath path,bool
    if(!a.find(0,center))return false;
    probe_u_=(center.u0+center.u1)*.5f;probe_v_=1.f-(center.v0+center.v1)*.5f;
  }
- const u8* blob=path==AtlasVertexPath::compact?compact_shader_shbin:path==AtlasVertexPath::paired_color_indexed?paired_color_shader_shbin:path==AtlasVertexPath::paired_position_indexed?paired_position_shader_shbin:atlas_shader_shbin;
- auto blob_size=path==AtlasVertexPath::compact?compact_shader_shbin_size:path==AtlasVertexPath::paired_color_indexed?paired_color_shader_shbin_size:path==AtlasVertexPath::paired_position_indexed?paired_position_shader_shbin_size:atlas_shader_shbin_size;
+ const u8* blob=path==AtlasVertexPath::compact?compact_shader_shbin:path==AtlasVertexPath::paired_color_indexed?paired_color_shader_shbin:path==AtlasVertexPath::paired_position_indexed?paired_position_shader_shbin:path==AtlasVertexPath::aligned_short_indexed?aligned_short_shader_shbin:path==AtlasVertexPath::aligned_precise_indexed?aligned_precise_shader_shbin:atlas_shader_shbin;
+ auto blob_size=path==AtlasVertexPath::compact?compact_shader_shbin_size:path==AtlasVertexPath::paired_color_indexed?paired_color_shader_shbin_size:path==AtlasVertexPath::paired_position_indexed?paired_position_shader_shbin_size:path==AtlasVertexPath::aligned_short_indexed?aligned_short_shader_shbin_size:path==AtlasVertexPath::aligned_precise_indexed?aligned_precise_shader_shbin_size:atlas_shader_shbin_size;
  shader_=DVLB_ParseFile(reinterpret_cast<u32*>(const_cast<u8*>(blob)),blob_size);
  if(!shader_||shader_->numDVLE<1){release();return false;}
  if(R_FAILED(shaderProgramInit(&program_))){release();return false;}program_live_=true;
@@ -46,13 +49,21 @@ bool SharedAtlasPica::upload(SectionPos p,const CompactMesh& m){
  if(path_==AtlasVertexPath::compact)for(auto v:m.vertices)if(v.pad)return false;
  if(indexed()&&!can_index_quads(m))return false;
  if(path_==AtlasVertexPath::paired_position_indexed){PairedPositionVertex check{};for(auto v:m.vertices)if(!pair_position_vertex(v,check))return false;}
+ if(path_==AtlasVertexPath::aligned_short_indexed){AlignedShortVertex check{};for(auto v:m.vertices)if(!aligned_short_vertex(v,check))return false;}
+ if(path_==AtlasVertexPath::aligned_precise_indexed){AlignedShortVertex check{};for(auto v:m.vertices)if(!precise_aligned_short_vertex(v,check))return false;}
  auto size=mesh_storage_bytes(m.vertices.size());auto it=buffers_.find(p);
  if(!size){erase(p);return true;}
- if(it==buffers_.end()&&buffers_.size()>=1024)return false;
+ if(!mesh_section_admissible(buffers_.size(),it!=buffers_.end()))return false;
  // Retirement is a caller-owned queue-completion precondition.
  auto copy=[&](void* target){
    if(path_==AtlasVertexPath::compact)std::memcpy(target,m.vertices.data(),size);
-   else if(path_==AtlasVertexPath::paired_position_indexed){
+   else if(path_==AtlasVertexPath::aligned_precise_indexed){
+     auto* dst=static_cast<AlignedShortVertex*>(target);std::array<CompactVertex,4> corners{};
+     for(std::size_t i=0;i<m.vertices.size();i+=6){index_quad(m.vertices.data()+i,corners);for(auto c:corners){precise_aligned_short_vertex(c,*dst);++dst;}}
+   }else if(path_==AtlasVertexPath::aligned_short_indexed){
+     auto* dst=static_cast<AlignedShortVertex*>(target);std::array<CompactVertex,4> corners{};
+     for(std::size_t i=0;i<m.vertices.size();i+=6){index_quad(m.vertices.data()+i,corners);for(auto c:corners){aligned_short_vertex(c,*dst);++dst;}}
+   }else if(path_==AtlasVertexPath::paired_position_indexed){
      auto* dst=static_cast<PairedPositionVertex*>(target);std::array<CompactVertex,4> corners{};
      for(std::size_t i=0;i<m.vertices.size();i+=6){index_quad(m.vertices.data()+i,corners);for(auto c:corners){pair_position_vertex(c,*dst);++dst;}}
    }else if(path_==AtlasVertexPath::paired_color_indexed){
@@ -74,7 +85,7 @@ bool SharedAtlasPica::upload(SectionPos p,const CompactMesh& m){
    it->second.count=m.vertices.size();it->second.opaque=m.stats.opaque_vertices;return true;
  }
  // Charge old + new during replacement; never temporarily exceed cap.
- if(size>mesh_cap_-mesh_bytes()||size+4u*1024u*1024u>linearSpaceFree())return false;
+ if(!mesh_linear_admissible(size,mesh_bytes(),mesh_cap_,linearSpaceFree()))return false;
  auto* mem=linearAlloc(size);if(!mem)return false;
  copy(mem);
  if(R_FAILED(GSPGPU_FlushDataCache(mem,size))){linearFree(mem);return false;}
@@ -90,8 +101,9 @@ bool SharedAtlasPica::begin_pass(bool transparent){
  if(!texture_live_)return false;
  C3D_BindProgram(&program_);bound_=true;
  auto* attr=C3D_GetAttrInfo();AttrInfo_Init(attr);
- const bool packed=path_==AtlasVertexPath::compact;
- if(AttrInfo_AddLoader(attr,0,packed?GPU_SHORT:GPU_FLOAT,path_==AtlasVertexPath::paired_position_indexed?2:3)<0||AttrInfo_AddLoader(attr,1,packed?GPU_UNSIGNED_BYTE:GPU_FLOAT,(path_==AtlasVertexPath::paired_color_indexed||path_==AtlasVertexPath::paired_position_indexed)?2:4)<0||AttrInfo_AddLoader(attr,2,packed?GPU_SHORT:GPU_FLOAT,2)<0)return false;
+ const bool aligned=path_==AtlasVertexPath::aligned_short_indexed||path_==AtlasVertexPath::aligned_precise_indexed;
+ const bool packed=path_==AtlasVertexPath::compact||aligned;
+ if(AttrInfo_AddLoader(attr,0,packed?GPU_SHORT:GPU_FLOAT,aligned?4:path_==AtlasVertexPath::paired_position_indexed?2:3)<0||AttrInfo_AddLoader(attr,1,packed?GPU_UNSIGNED_BYTE:GPU_FLOAT,(path_==AtlasVertexPath::paired_color_indexed||path_==AtlasVertexPath::paired_position_indexed)?2:4)<0||AttrInfo_AddLoader(attr,2,packed?GPU_SHORT:GPU_FLOAT,2)<0)return false;
  if(sample_texture_||bind_without_sample_)C3D_TexBind(0,&texture_);
  for(int i=0;i<6;++i)C3D_TexEnvInit(C3D_GetTexEnv(i));
  auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,sample_texture_?GPU_TEXTURE0:GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);C3D_TexEnvFunc(env,C3D_Both,sample_texture_&&probe_==AtlasSampleProbe::normal?GPU_MODULATE:GPU_REPLACE);
@@ -102,6 +114,10 @@ bool SharedAtlasPica::begin_pass(bool transparent){
  if(transparent)C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA);
  else C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
  transparent_=transparent;pass_ready_=true;return true;
+}
+std::size_t SharedAtlasPica::pass_source_vertices(SectionPos p,bool transparent)const noexcept{
+ const auto it=buffers_.find(p);if(it==buffers_.end())return 0;
+ return transparent?it->second.count-it->second.opaque:it->second.opaque;
 }
 bool SharedAtlasPica::draw_section(SectionPos p,const C3D_Mtx& mvp){
  if(!pass_ready_||!texture_live_)return false;

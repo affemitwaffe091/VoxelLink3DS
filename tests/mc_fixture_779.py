@@ -145,7 +145,7 @@ def fixture(s,visual=False,duration=15,encrypted=False,stream=False,stream_ticks
                 except RuntimeError as err:
                     if str(err)=="EOF":break
                     raise
-                if packet==0: confirmed|=payload==vi(42)
+                if packet==0: confirmed|=payload==vi(42)+struct.pack('>dddff',8.,64.,8.,0.,10.)
                 elif packet==44: loaded|=payload==b''
                 elif packet==31 and len(payload)==33:
                     x,y,z,yaw,pitch,flags=struct.unpack('>dddffB',payload)
@@ -198,9 +198,10 @@ def fixture(s,visual=False,duration=15,encrypted=False,stream=False,stream_ticks
                     time.sleep(min(2,max(0,end-time.monotonic())))
                     return
             raise RuntimeError('visual fixture missing expected client signals')
-        assert read_packet(c,threshold)==(0,vi(42))
+        assert read_packet(c,threshold)==(0,vi(42)+struct.pack('>dddff',1.,64.,2.,90.,0.))
         assert read_packet(c,threshold)==(31,struct.pack('>dddffB',1.,64.,2.,90.,0.,0))
         assert read_packet(c,threshold)==(43,b'\x11')
+        assert read_packet(c,threshold)==(13,b'')
         assert read_packet(c,threshold)==(44,b'')
         print('server fixture validated all client wire replies')
 def main():

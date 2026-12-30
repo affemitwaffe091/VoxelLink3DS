@@ -104,6 +104,11 @@ bool Section::try_set_existing(std::size_t i,BlockState value) noexcept {
     }
     return true;
 }
+bool Section::same_values(const Section& other)const noexcept{
+    if(bits_==other.bits_&&uniform_==other.uniform_&&palette_==other.palette_&&data_==other.data_)return true;
+    for(size_t i=0;i<SECTION_VOLUME;++i)if(at(i)!=other.at(i))return false;
+    return true;
+}
 std::size_t Section::bytes() const noexcept {
     return sizeof(*this)+palette_.capacity()*sizeof(BlockState)+data_.capacity()*sizeof(std::uint32_t);
 }

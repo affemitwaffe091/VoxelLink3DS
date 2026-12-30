@@ -5,7 +5,13 @@ using namespace mc;
 int main(){
     TextureAtlas a;
     assert(!a.initialize(129,16));
-    assert(!a.initialize(1024,16));
+    assert(!a.initialize(2048,16));
+    assert(a.initialize(1024,16));assert(a.capacity()==3136&&a.pixels().size()==4194304);
+    auto large=diagnostic_tile(123);
+    for(unsigned i=1;i<=3136;++i)assert(a.insert(i,large.data(),large.size()));
+    AtlasRect last;assert(a.find(3136,last)&&last.x==991&&last.y==991);
+    assert(a.count()==3136&&!a.insert(3137,large.data(),large.size()));
+    assert(!a.initialize(2048,16)&&a.count()==3136);
     assert(a.initialize(256,16));assert(a.capacity()==196&&a.pixels().size()==262144);
     auto tile=diagnostic_tile(123);
     assert(tile.size()==1024&&tile==diagnostic_tile(123)&&tile!=diagnostic_tile(124));
