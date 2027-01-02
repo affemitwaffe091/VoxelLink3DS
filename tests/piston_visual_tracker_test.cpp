@@ -1,0 +1,8 @@
+#include "piston_visual_tracker.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace mc;
+int main(){World world;world.set_block(15,4,0,3801);world.set_block(16,4,0,1);PistonVisualInstance e;e.pos={15,4,0};e.state=3801;e.plan.count=1;e.plan.parts[0]={1,{{-.5f,0,0}}};PistonVisualTracker t;std::vector<BlockPos> dirty;assert(t.replace({e},dirty)&&dirty.size()==1&&t.drawable(world).empty());
+ auto a=capture_section_mesh(world,{0,0,0});auto b=capture_section_mesh(world,{1,0,0});auto center=(size_t(5)*18+1)*18+16,neighbor=(size_t(5)*18+1)*18;assert(a.states[center]==3801&&b.states[neighbor]==3801);assert(t.capture(a,1)&&a.states[center]==0&&world.block(15,4,0)==3801);assert(t.capture(b,2)&&b.states[neighbor]==0);assert(t.drawable(world).empty()&&!t.publish({0,0,0},2));assert(t.publish({1,0,0},2)&&t.drawable(world).empty());assert(t.publish({0,0,0},1)&&t.drawable(world).size()==1);
+ e.plan.parts[0].offset[0]=-.25f;assert(t.replace({e},dirty)&&dirty.empty()&&t.drawable(world).front().plan.parts[0].offset[0]==-.25f);assert(t.reject(e.pos)&&t.drawable(world).empty());auto c=capture_section_mesh(world,{0,0,0});assert(t.capture(c,3)&&c.states[center]==3801&&t.publish({0,0,0},3));assert(world.block(15,4,0)==3801);
+ assert(t.replace({e},dirty)&&!t.replace({e,e},dirty));a=capture_section_mesh(world,{0,0,0});assert(t.capture(a,4));t.cancel({0,0,0});assert(!t.publish({0,0,0},4));a=capture_section_mesh(world,{0,0,0});assert(t.capture(a,5)&&t.publish({0,0,0},5));world.set_block(15,4,0,1);assert(t.drawable(world).empty());t.retire({0,0,0});t.clear();puts("Piston visual snapshot-only omission, owner mesh generation publish, border visibility, progress updates, failure rollback and actual World preservation PASS");}

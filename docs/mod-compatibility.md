@@ -1,6 +1,6 @@
 # VoxelLink3DS — bounded mod/data compatibility, iteration 1
 2026-12-29. Original C++17 and Python implementation; no third-party source or assets copied.
-Project source is MIT-licensed.
+Project license remains undecided by the owner.
 
 ## Reference evidence
 - Fabric API upstream source tree (Apache-2.0): https://github.com/FabricMC/fabric-api
@@ -75,7 +75,7 @@ and `resolve_texture` for inherited bindings; unknown state is placeholder only.
 This architecture supports arbitrary new data names and explicit native
 extensions without advertising client code that is not implemented.
 
-the development host tests:
+DroidDeck tests:
 ```
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
     -fno-sanitize-recover=all -Iinclude tests/mods_test.cpp source/mods.cpp -o build/mods_test
@@ -91,7 +91,7 @@ checks, actual generated authorized pack ZIP→host importer→native host catal
 roundtrip, exact dependency metadata and 13 malformed archive/metadata refusals,
 cleanup/no overwrite. ARM strict compile passed: 32,616 bytes object text
 including template instantiations; not actual linked runtime or RAM usage.
-ASan runtime order on the development host prevented ASan startup, hence strict UBSan
+ASan runtime order on DroidDeck prevented ASan startup, hence strict UBSan
 was used and succeeded. No hardware, real server, actual third-party pack,
 Fabric/Forge wire negotiation or modded gameplay qualification done.
 
@@ -172,7 +172,7 @@ the public PNG specification
 https://www.w3.org/TR/2025/REC-png-3-20250624/ for chunk layout, filters,
 palette/transparency, and pixel sample conversion. No third-party PNG parser
 source copied. Only dependency is zlib already linked by the protocol engine;
-the development host host and SDK portlib headers both identify 1.3.1, with zlib's permissive
+DroidDeck host and SDK portlib headers both identify 1.3.1, with zlib's permissive
 license (https://zlib.net/zlib_license.html). Owner's project license unchanged.
 
 - Exact non-interlaced 16x16 RGBA raster, accepting ordinary 8-bit RGB/RGBA,
@@ -195,7 +195,7 @@ license (https://zlib.net/zlib_license.html). Owner's project license unchanged.
   (no automatic download or arbitrary path lookup inside decoder). Result
   handed to P3 TextureAtlas::insert(id,rgba.data(),rgba.size()), top-down.
 
-Qualification on the development host with neutral original generated assets only:
+Qualification on DroidDeck with neutral original generated assets only:
 ```
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
     -fno-sanitize-recover=all -Iinclude tests/mod_texture_test.cpp \

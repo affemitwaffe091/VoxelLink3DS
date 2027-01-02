@@ -9,7 +9,7 @@
 namespace mc {
 namespace {
 constexpr unsigned width=16, height=16;
-constexpr size_t raw_max=height*(1+width*4);
+constexpr size_t raw_max=128*(1+128*4);
 constexpr unsigned max_chunks=128;
 struct alignas(std::max_align_t) InflateHeader { size_t charge; };
 struct MemoryBudget { size_t used=0; };
@@ -88,6 +88,7 @@ bool valid_tag(const uint8_t* type) {
     return (type[2]&0x20u)==0; // reserved bit
 }
 struct Info {
+    unsigned side=16,rows=16;
     uint8_t bits=0,color=0,channels=0;
     bool header=false,has_palette=false,has_transparent=false,saw_data=false,data_closed=false;
     size_t row=0,pixel_stride=0,expected=0,palette_size=0;
@@ -95,10 +96,12 @@ struct Info {
     std::array<uint8_t,256> alpha{};
     uint16_t transparent[3]{};
 };
-bool header(const uint8_t* p,size_t n,Info& a) {
-    if(n!=13||be32(p)!=width||be32(p+4)!=height||
+bool header(const uint8_t* p,size_t n,Info& a,bool pack,bool skin,bool sheet,bool strip,bool large_sheet,bool font_sheet) {
+    if(n!=13)return false;
+    const auto side=be32(p),rows=be32(p+4);
+    if((strip?((side!=16&&side!=32)||rows<side||rows>1024||rows%side):sheet?(!side||side>((large_sheet||font_sheet)?256u:128u)||!rows||rows>(font_sheet?1024u:large_sheet?256u:128u)):skin?(side!=64||(rows!=32&&rows!=64)):(rows!=side||(!pack&&side!=16)||(pack&&side!=16&&side!=32&&side!=64&&side!=128)))||
         p[10]!=0||p[11]!=0||p[12]!=0)return false; // no Adam7/APNG
-    a.bits=p[8];a.color=p[9];
+    a.side=side;a.rows=rows;a.bits=p[8];a.color=p[9];
     const bool packed=a.bits==1||a.bits==2||a.bits==4||a.bits==8;
     switch(a.color) {
         case 0: a.channels=1;if(!packed)return false;break;
@@ -108,12 +111,12 @@ bool header(const uint8_t* p,size_t n,Info& a) {
         case 6: a.channels=4;if(a.bits!=8)return false;break;
         default:return false;
     }
-    a.row=(width*a.channels*a.bits+7u)/8u;
+    a.row=(a.side*a.channels*a.bits+7u)/8u;
     a.pixel_stride=std::max<size_t>(1,(a.channels*a.bits+7u)/8u);
-    a.expected=height*(a.row+1);
+    a.expected=a.rows*(a.row+1);
     a.alpha.fill(255);
     a.header=true;
-    return a.expected<=raw_max;
+    return a.expected<=(strip?1024*(1+32*4):font_sheet?1024*(1+256*4):large_sheet?256*(1+256*4):raw_max);
 }
 bool palette(const uint8_t* p,size_t n,Info& a) {
     if(a.has_palette||a.saw_data||a.has_transparent||a.color==0||a.color==4||
@@ -148,7 +151,7 @@ int paeth(int a,int b,int c) {
 }
 bool unfilter(uint8_t* raw,const Info& a) {
     const size_t stride=a.row+1;
-    for(size_t y=0;y<height;++y) {
+    for(size_t y=0;y<a.rows;++y) {
         auto* scan=raw+y*stride;
         const auto filter=scan[0];
         auto* row=scan+1;
@@ -175,13 +178,19 @@ unsigned sample(const uint8_t* row,unsigned x,unsigned bits) {
     unsigned offset=x*bits;
     return (row[offset/8]>>(8-bits-offset%8))&((1u<<bits)-1);
 }
-bool to_rgba(uint8_t* raw,const Info& a,ModTexturePixels& out) {
+bool to_rgba(uint8_t* raw,const Info& a,uint8_t* out,unsigned out_side,unsigned out_rows) {
     if(!unfilter(raw,a))return false;
-    ModTexturePixels tmp{};
-    for(unsigned y=0;y<height;++y) {
+    // Validate every palette index before resampling, including unsampled pixels.
+    if(a.color==3)for(unsigned y=0;y<a.rows;++y){
         const auto* row=raw+y*(a.row+1)+1;
-        for(unsigned x=0;x<width;++x) {
-            auto* p=tmp.data()+(y*width+x)*4;
+        for(unsigned x=0;x<a.side;++x)if(sample(row,x,a.bits)>=a.palette_size)return false;
+    }
+    for(unsigned oy=0;oy<out_rows;++oy) {
+        const unsigned y=(oy*a.rows+a.rows/2)/out_rows;
+        const auto* row=raw+y*(a.row+1)+1;
+        for(unsigned ox=0;ox<out_side;++ox) {
+            const unsigned x=(ox*a.side+a.side/2)/out_side;
+            auto* p=out+(oy*out_side+ox)*4;
             p[3]=255;
             if(a.color==0) {
                 auto gray=sample(row,x,a.bits);
@@ -204,17 +213,16 @@ bool to_rgba(uint8_t* raw,const Info& a,ModTexturePixels& out) {
             }
         }
     }
-    out=tmp;
     return true;
 }
 }
-bool decode_mod_png16(const uint8_t* p,size_t size,ModTexturePixels& out) {
+static bool decode_png(const uint8_t* p,size_t size,uint8_t* out,bool pack,bool skin,unsigned& rows,unsigned* sheet_width=nullptr,bool strip=false,bool large_sheet=false,bool font_sheet=false) {
     static constexpr uint8_t signature[]={137,80,78,71,13,10,26,10};
-    if(!p||size<sizeof(signature)||size>mod_png16_max_bytes||
+    if(!p||size<sizeof(signature)||size>((pack||sheet_width)?pack_png_max_bytes:mod_png16_max_bytes)||
        std::memcmp(p,signature,sizeof(signature))!=0)return false;
     size_t pos=sizeof(signature);
     Info a;
-    std::array<uint8_t,raw_max+1> raw{};
+    std::unique_ptr<uint8_t[]> raw;
     Inflate inflater;
     for(unsigned chunks=0;chunks<max_chunks;++chunks) {
         if(size-pos<12)return false;
@@ -227,8 +235,9 @@ bool decode_mod_png16(const uint8_t* p,size_t size,ModTexturePixels& out) {
         if(crc!=be32(data+n))return false;
         pos+=12+n;
         if(!a.header) {
-            if(!named(type,"IHDR")||!header(data,n,a)||
-               !inflater.begin(raw.data(),a.expected+1))return false;
+            if(!named(type,"IHDR")||!header(data,n,a,pack,skin,sheet_width!=nullptr,strip,large_sheet,font_sheet))return false;
+            raw.reset(new(std::nothrow) uint8_t[a.expected+1]);
+            if(!raw||!inflater.begin(raw.get(),a.expected+1))return false;
         } else if(named(type,"IHDR"))return false;
         else if(named(type,"IDAT")) {
             if(a.data_closed||(a.color==3&&!a.has_palette)||
@@ -240,7 +249,7 @@ bool decode_mod_png16(const uint8_t* p,size_t size,ModTexturePixels& out) {
             else if(named(type,"tRNS")) {if(!transparency(data,n,a))return false;}
             else if(named(type,"IEND")) {
                 if(n||!a.saw_data||pos!=size||!inflater.finish(a.expected))return false;
-                return to_rgba(raw.data(),a,out);
+                rows=(skin||sheet_width)?a.rows:16;if(sheet_width)*sheet_width=a.side;return to_rgba(raw.get(),a,out,sheet_width?a.side:skin?64:16,rows);
             } else if(named(type,"acTL")||named(type,"fcTL")||named(type,"fdAT")||
                       (type[0]&0x20u)==0)return false;
             // Ancillary metadata is CRC-checked but never decompressed or
@@ -248,6 +257,33 @@ bool decode_mod_png16(const uint8_t* p,size_t size,ModTexturePixels& out) {
         }
     }
     return false;
+}
+bool decode_mod_png16(const uint8_t* p,size_t n,ModTexturePixels& out){ModTexturePixels tmp{};unsigned rows=0;if(!decode_png(p,n,tmp.data(),false,false,rows))return false;out=tmp;return true;}
+bool decode_pack_png16(const uint8_t* p,size_t n,ModTexturePixels& out){ModTexturePixels tmp{};unsigned rows=0;if(!decode_png(p,n,tmp.data(),true,false,rows))return false;out=tmp;return true;}
+bool decode_player_skin_png(const uint8_t* p,size_t n,PlayerSkinPixels& out){
+    std::unique_ptr<PlayerSkinPixels> tmp(new(std::nothrow) PlayerSkinPixels);
+    if(!tmp||!decode_png(p,n,tmp->rgba.data(),false,true,tmp->height))return false;
+    out=*tmp;return true;
+}
+bool decode_actor_sheet_png(const uint8_t* p,size_t n,ActorSheetPixels& out){
+    std::unique_ptr<ActorSheetPixels> tmp(new(std::nothrow) ActorSheetPixels);
+    if(!tmp||!decode_png(p,n,tmp->rgba.data(),false,false,tmp->height,&tmp->width))return false;
+    out=*tmp;return true;
+}
+bool decode_model_sheet_png(const uint8_t* p,size_t n,ModelSheetPixels& out){
+    std::unique_ptr<ModelSheetPixels> tmp(new(std::nothrow) ModelSheetPixels);
+    if(!tmp||!decode_png(p,n,tmp->rgba.data(),false,false,tmp->height,&tmp->width,false,true))return false;
+    out=*tmp;return true;
+}
+bool decode_font_sheet_png(const uint8_t* p,size_t n,FontSheetPixels& out){
+    std::unique_ptr<FontSheetPixels> tmp(new(std::nothrow) FontSheetPixels);
+    if(!tmp||!decode_png(p,n,tmp->rgba.data(),false,false,tmp->height,&tmp->width,false,false,true))return false;
+    out=*tmp;return true;
+}
+bool decode_texture_strip_png(const uint8_t* p,size_t n,TextureStripPixels& out){
+    std::unique_ptr<TextureStripPixels> tmp(new(std::nothrow) TextureStripPixels);
+    if(!tmp||!decode_png(p,n,tmp->rgba.data(),false,false,tmp->height,&tmp->width,true))return false;
+    out=*tmp;return true;
 }
 bool load_mod_png16(std::istream& in,ModTexturePixels& out) {
     std::unique_ptr<uint8_t[]> bytes(new(std::nothrow) uint8_t[mod_png16_max_bytes+1]);

@@ -1,6 +1,7 @@
 #include "atlas.hpp"
 #include <algorithm>
 #include <cstring>
+#include <array>
 
 namespace mc {
 bool TextureAtlas::initialize(unsigned side,unsigned tile) {
@@ -37,6 +38,29 @@ bool TextureAtlas::insert(std::uint32_t id,const std::uint8_t* rgba,std::size_t 
     const unsigned x=base_x+1,y=base_y+1;
     slots_.insert(std::lower_bound(slots_.begin(),slots_.end(),id,[](const Slot& s,std::uint32_t key){return s.id<key;}),{id,{x,y,tile_,(x+.5f)/side_,(y+.5f)/side_,
         (x+tile_-.5f)/side_,(y+tile_-.5f)/side_}});
+    return true;
+}
+bool TextureAtlas::append16(const std::vector<AtlasAppendTile16>& staged){
+    if(!side_||tile_!=16||staged.size()>capacity()-slots_.size())return false;
+    for(size_t i=0;i<staged.size();++i){AtlasRect existing;if(find(staged[i].id,existing))return false;for(size_t j=0;j<i;++j)if(staged[i].id==staged[j].id)return false;}
+    // A copy may have smaller vector capacity; reserve before mutation.
+    slots_.reserve(capacity());
+    // No allocation or
+    // fallible operations after validation; input pixels are independent.
+    for(const auto& row:staged){const auto index=slots_.size();const unsigned bx=unsigned(index%grid_)*18,by=unsigned(index/grid_)*18;
+        for(unsigned y=0;y<18;++y)for(unsigned x=0;x<18;++x){const unsigned sx=std::min(15u,x?x-1:0),sy=std::min(15u,y?y-1:0);std::memcpy(pixels_.data()+(size_t(by+y)*side_+bx+x)*4,row.rgba.data()+(sy*16+sx)*4,4);}
+        const unsigned x=bx+1,y=by+1;slots_.insert(std::lower_bound(slots_.begin(),slots_.end(),row.id,[](const Slot& s,uint32_t key){return s.id<key;}),{row.id,{x,y,16,(x+.5f)/side_,(y+.5f)/side_,(x+15.5f)/side_,(y+15.5f)/side_}});
+    }return true;
+}
+bool TextureAtlas::replace16(uint32_t id,const uint8_t* rgba,size_t bytes){
+    AtlasRect r;if(!rgba||bytes!=1024||tile_!=16||!find(id,r)||r.size!=16||r.x==0||r.y==0||r.x+16>=side_||r.y+16>=side_)return false;
+    std::array<uint8_t,1024> copy{};std::memcpy(copy.data(),rgba,copy.size());
+    auto clamp=[](unsigned n){return std::min(15u,n?n-1:0);};
+    for(unsigned y=0;y<18;++y)for(unsigned x=0;x<18;++x){
+        auto src=(clamp(y)*16u+clamp(x))*4u;
+        auto dst=(size_t(r.y-1+y)*side_+r.x-1+x)*4u;
+        std::memcpy(pixels_.data()+dst,copy.data()+src,4);
+    }
     return true;
 }
 std::vector<std::uint8_t> diagnostic_tile(std::uint32_t id,unsigned size) {

@@ -1,0 +1,10 @@
+#include "map_visuals.hpp"
+#include <cassert>
+#include <memory>
+#include <cstdio>
+using namespace mc;
+static bool bg(bool checker,MapSpriteView& out,const void*){static const uint8_t plain[]={10,20,30,255},unknown[]={40,50,60,255};out={checker?unknown:plain,4,1,1};return true;}
+static bool mark(uint32_t type,MapSpriteView& out,const void*){static const uint8_t sprite[]={255,0,0,255,0,255,0,255,0,0,255,255,255,255,0,255};if(type!=4)return false;out={sprite,16,2,2};return true;}
+int main(){std::array<uint8_t,4> rgba{};assert(map_color779(0,rgba)&&rgba[3]==0);assert((map_color779(6,rgba)&&rgba==std::array<uint8_t,4>{127,178,56,255}));assert((map_color779(4,rgba)&&rgba==std::array<uint8_t,4>{89,125,39,255}));assert(!map_color779(248,rgba));
+ auto colors=std::make_unique<std::array<uint8_t,map_visual_pixels>>();colors->fill(6);std::bitset<map_visual_pixels> known;known.set(0);known.set(1);known.set(2);(*colors)[1]=0;(*colors)[2]=255;auto image=std::make_unique<MapVisualPixels>();build_map_visual779(*colors,known,*image);assert(image->opaque==1&&image->transparent==1&&image->invalid==1&&image->known.count()==3&&image->rgba[3]==255&&image->rgba[7]==0&&image->rgba[11]==0&&image->rgba[15]==0);
+ float x=0,y=0;assert(map_marker_position779(-128,127,15,x,y)&&x==0&&y==127.5f);assert(map_marker_position779(0,0,0,x,y)&&x==64&&y==64);assert(!map_marker_position779(128,0,0,x,y)); auto presentation=std::make_unique<MapPresentedPixels>();const std::vector<MapVisualMarker> markers={{4,0,0,0},{9,2,2,0}};compose_map_presentation779(*image,markers,*presentation,bg,mark);assert(presentation->markers==1&&presentation->unsupported_markers==1&&presentation->rgba[0]==127&&presentation->rgba[4]==10&&presentation->rgba[12]==40&&presentation->rgba[(63*128+63)*4]==255&&image->known.count()==3);compose_map_presentation779(*image,{{4,0,0,4}},*presentation,bg,mark);assert(presentation->markers==1&&presentation->rgba[(63*128+63)*4]==0&&presentation->rgba[(63*128+63)*4+2]==255);puts("Exact factual MapColor base/shade RGB, transparent NONE, known mask/unassigned refusal and marker coordinates PASS");}

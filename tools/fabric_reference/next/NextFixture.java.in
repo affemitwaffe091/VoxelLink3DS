@@ -1,0 +1,10 @@
+package voxellink.reference;
+import net.fabricmc.api.ModInitializer;
+public final class NextFixture implements ModInitializer {
+    @Override public void onInitialize(){new VoxelFixture().onInitialize();try{
+        Object props=VoxelFixture.call(VoxelFixture.c("BLOCK_PROPERTIES"),"PROPERTIES_OF");props=VoxelFixture.call(props,"STRENGTH",new Class<?>[]{float.class,float.class},1f,4f);props=VoxelFixture.call(props,"NO_OCCLUSION");
+        Object block=VoxelFixture.register(VoxelFixture.registry("BUILTIN_BLOCK"),"signal_switch",new SignalSwitch((@BLOCK_PROPERTIES@)props));
+        Object item=VoxelFixture.make(VoxelFixture.c("BLOCK_ITEM"),new Class<?>[]{VoxelFixture.c("BLOCK"),VoxelFixture.c("ITEM_PROPERTIES")},block,VoxelFixture.make(VoxelFixture.c("ITEM_PROPERTIES"),VoxelFixture.EMPTY));VoxelFixture.register(VoxelFixture.registry("BUILTIN_ITEM"),"signal_switch",item);
+        CompatibilityChannel.initialize();ChunkWireWitness.initialize();RecipeWireWitness.initialize();
+    }catch(Exception e){throw new RuntimeException("Original switch initialization",e);}}
+}

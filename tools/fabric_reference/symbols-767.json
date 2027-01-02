@@ -1,0 +1,490 @@
+{
+  "REGISTRIES": "net.minecraft.core.registries.BuiltInRegistries",
+  "REGISTRY": "net.minecraft.core.Registry",
+  "BLOCK": "net.minecraft.world.level.block.Block",
+  "SLAB": "net.minecraft.world.level.block.SlabBlock",
+  "BLOCK_PROPERTIES": "net.minecraft.world.level.block.state.BlockBehaviour$Properties",
+  "ITEM": "net.minecraft.world.item.Item",
+  "ITEM_PROPERTIES": "net.minecraft.world.item.Item$Properties",
+  "BLOCK_ITEM": "net.minecraft.world.item.BlockItem",
+  "IDENTIFIER": "net.minecraft.resources.ResourceLocation",
+  "ZERO_POS": "net.minecraft.core.BlockPos",
+  "EMPTY_WORLD": "net.minecraft.world.level.EmptyBlockGetter",
+  "BLOCK_GETTER": "net.minecraft.world.level.BlockGetter",
+  "PROPERTY": "net.minecraft.world.level.block.state.properties.Property",
+  "BLOCK_STATE": "net.minecraft.world.level.block.state.BlockState",
+  "BUILTIN_ROOT": [
+    "net.minecraft.core.registries.BuiltInRegistries",
+    "REGISTRY"
+  ],
+  "BUILTIN_BLOCK": [
+    "net.minecraft.core.registries.BuiltInRegistries",
+    "BLOCK"
+  ],
+  "BUILTIN_ITEM": [
+    "net.minecraft.core.registries.BuiltInRegistries",
+    "ITEM"
+  ],
+  "BUILTIN_ENTITY": [
+    "net.minecraft.core.registries.BuiltInRegistries",
+    "ENTITY_TYPE"
+  ],
+  "REGISTRY_KEY": [
+    "net.minecraft.core.Registry",
+    "getKey",
+    [
+      "java.lang.Object"
+    ]
+  ],
+  "REGISTRY_ID": [
+    "net.minecraft.core.IdMap",
+    "getId",
+    [
+      "java.lang.Object"
+    ]
+  ],
+  "REGISTER": [
+    "net.minecraft.core.Registry",
+    "register",
+    [
+      "net.minecraft.core.Registry",
+      "net.minecraft.resources.ResourceLocation",
+      "java.lang.Object"
+    ]
+  ],
+  "BLOCK_STATE_IDS": [
+    "net.minecraft.world.level.block.Block",
+    "BLOCK_STATE_REGISTRY"
+  ],
+  "STATE_ID": [
+    "net.minecraft.core.IdMap",
+    "getId",
+    [
+      "java.lang.Object"
+    ]
+  ],
+  "STATE_DEF": [
+    "net.minecraft.world.level.block.Block",
+    "getStateDefinition",
+    []
+  ],
+  "DEFAULT_STATE": [
+    "net.minecraft.world.level.block.Block",
+    "defaultBlockState",
+    []
+  ],
+  "SPEED": [
+    "net.minecraft.world.level.block.Block",
+    "getSpeedFactor",
+    []
+  ],
+  "JUMP": [
+    "net.minecraft.world.level.block.Block",
+    "getJumpFactor",
+    []
+  ],
+  "FRICTION": [
+    "net.minecraft.world.level.block.Block",
+    "getFriction",
+    []
+  ],
+  "STATES": [
+    "net.minecraft.world.level.block.state.StateDefinition",
+    "getPossibleStates",
+    []
+  ],
+  "PROPERTIES": [
+    "net.minecraft.world.level.block.state.StateDefinition",
+    "getProperties",
+    []
+  ],
+  "PROPERTY_NAME": [
+    "net.minecraft.world.level.block.state.properties.Property",
+    "getName",
+    []
+  ],
+  "PROPERTY_VALUES": [
+    "net.minecraft.world.level.block.state.properties.Property",
+    "getPossibleValues",
+    []
+  ],
+  "PROPERTY_VALUE_NAME": [
+    "net.minecraft.world.level.block.state.properties.Property",
+    "getName",
+    [
+      "java.lang.Comparable"
+    ]
+  ],
+  "STATE_VALUE": [
+    "net.minecraft.world.level.block.state.StateHolder",
+    "getValue",
+    [
+      "net.minecraft.world.level.block.state.properties.Property"
+    ]
+  ],
+  "COLLISION": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "getCollisionShape",
+    [
+      "net.minecraft.world.level.BlockGetter",
+      "net.minecraft.core.BlockPos"
+    ]
+  ],
+  "SELECTION": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "getShape",
+    [
+      "net.minecraft.world.level.BlockGetter",
+      "net.minecraft.core.BlockPos"
+    ]
+  ],
+  "HARDNESS": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "getDestroySpeed",
+    [
+      "net.minecraft.world.level.BlockGetter",
+      "net.minecraft.core.BlockPos"
+    ]
+  ],
+  "CORRECT_TOOL": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "requiresCorrectToolForDrops",
+    []
+  ],
+  "BOXES": [
+    "net.minecraft.world.phys.shapes.VoxelShape",
+    "toAabbs",
+    []
+  ],
+  "XMIN": [
+    "net.minecraft.world.phys.AABB",
+    "minX"
+  ],
+  "YMIN": [
+    "net.minecraft.world.phys.AABB",
+    "minY"
+  ],
+  "ZMIN": [
+    "net.minecraft.world.phys.AABB",
+    "minZ"
+  ],
+  "XMAX": [
+    "net.minecraft.world.phys.AABB",
+    "maxX"
+  ],
+  "YMAX": [
+    "net.minecraft.world.phys.AABB",
+    "maxY"
+  ],
+  "ZMAX": [
+    "net.minecraft.world.phys.AABB",
+    "maxZ"
+  ],
+  "BLOCK_POS_ZERO": [
+    "net.minecraft.core.BlockPos",
+    "ZERO"
+  ],
+  "EMPTY_WORLD_INSTANCE": [
+    "net.minecraft.world.level.EmptyBlockGetter",
+    "INSTANCE"
+  ],
+  "DEFAULT_STACK": [
+    "net.minecraft.world.item.Item",
+    "getDefaultInstance",
+    []
+  ],
+  "STACK_SIZE": [
+    "net.minecraft.world.item.ItemStack",
+    "getMaxStackSize",
+    []
+  ],
+  "STACK_DAMAGE": [
+    "net.minecraft.world.item.ItemStack",
+    "getMaxDamage",
+    []
+  ],
+  "DESTROY_SPEED": [
+    "net.minecraft.world.item.ItemStack",
+    "getDestroySpeed",
+    [
+      "net.minecraft.world.level.block.state.BlockState"
+    ]
+  ],
+  "TOOL_FOR_DROPS": [
+    "net.minecraft.world.item.ItemStack",
+    "isCorrectToolForDrops",
+    [
+      "net.minecraft.world.level.block.state.BlockState"
+    ]
+  ],
+  "DIMENSIONS": [
+    "net.minecraft.world.entity.EntityType",
+    "getDimensions",
+    []
+  ],
+  "WIDTH": [
+    "net.minecraft.world.entity.EntityDimensions",
+    "width",
+    []
+  ],
+  "HEIGHT": [
+    "net.minecraft.world.entity.EntityDimensions",
+    "height",
+    []
+  ],
+  "EYE": [
+    "net.minecraft.world.entity.EntityDimensions",
+    "eyeHeight",
+    []
+  ],
+  "ID_CREATE": [
+    "net.minecraft.resources.ResourceLocation",
+    "fromNamespaceAndPath",
+    [
+      "java.lang.String",
+      "java.lang.String"
+    ]
+  ],
+  "PROPERTIES_OF": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$Properties",
+    "of",
+    []
+  ],
+  "STRENGTH": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$Properties",
+    "strength",
+    [
+      "float",
+      "float"
+    ]
+  ],
+  "STACKS_TO": [
+    "net.minecraft.world.item.Item$Properties",
+    "stacksTo",
+    [
+      "int"
+    ]
+  ],
+  "DYNAMIC_SHAPE": [
+    "net.minecraft.world.level.block.Block",
+    "hasDynamicShape",
+    []
+  ],
+  "HAS_OFFSET": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "hasOffsetFunction",
+    []
+  ],
+  "REQUIRE_TOOL": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$Properties",
+    "requiresCorrectToolForDrops",
+    []
+  ],
+  "ITEM_STACK": "net.minecraft.world.item.ItemStack",
+  "EMPTY_STACK": [
+    "net.minecraft.world.item.ItemStack",
+    "EMPTY"
+  ],
+  "TAG_KEY": "net.minecraft.tags.TagKey",
+  "FLUID_TAGS": "net.minecraft.tags.FluidTags",
+  "BLOCK_TAGS": "net.minecraft.tags.BlockTags",
+  "WATER_TAG": [
+    "net.minecraft.tags.FluidTags",
+    "WATER"
+  ],
+  "LAVA_TAG": [
+    "net.minecraft.tags.FluidTags",
+    "LAVA"
+  ],
+  "CLIMBABLE_TAG": [
+    "net.minecraft.tags.BlockTags",
+    "CLIMBABLE"
+  ],
+  "FLUID_STATE": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "getFluidState",
+    []
+  ],
+  "FLUID_EMPTY": [
+    "net.minecraft.world.level.material.FluidState",
+    "isEmpty",
+    []
+  ],
+  "FLUID_OWN_HEIGHT": [
+    "net.minecraft.world.level.material.FluidState",
+    "getOwnHeight",
+    []
+  ],
+  "FLUID_IS_TAG": [
+    "net.minecraft.world.level.material.FluidState",
+    "is",
+    [
+      "net.minecraft.tags.TagKey"
+    ]
+  ],
+  "BLOCK_IS_TAG": [
+    "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase",
+    "is",
+    [
+      "net.minecraft.tags.TagKey"
+    ]
+  ],
+  "RECIPE_MANAGER": [
+    "net.minecraft.server.MinecraftServer",
+    "getRecipeManager",
+    []
+  ],
+  "REGISTRY_ACCESS": [
+    "net.minecraft.server.MinecraftServer",
+    "registryAccess",
+    []
+  ],
+  "LOOKUP_PROVIDER": "net.minecraft.core.HolderLookup$Provider",
+  "ALL_RECIPES": [
+    "net.minecraft.world.item.crafting.RecipeManager",
+    "getRecipes",
+    []
+  ],
+  "RECIPE_ID": [
+    "net.minecraft.world.item.crafting.RecipeHolder",
+    "id",
+    []
+  ],
+  "RECIPE_VALUE": [
+    "net.minecraft.world.item.crafting.RecipeHolder",
+    "value",
+    []
+  ],
+  "RECIPE_SERIALIZER": [
+    "net.minecraft.world.item.crafting.Recipe",
+    "getSerializer",
+    []
+  ],
+  "BUILTIN_SERIALIZER": [
+    "net.minecraft.core.registries.BuiltInRegistries",
+    "RECIPE_SERIALIZER"
+  ],
+  "RECIPE_INGREDIENTS": [
+    "net.minecraft.world.item.crafting.Recipe",
+    "getIngredients",
+    []
+  ],
+  "RECIPE_RESULT": [
+    "net.minecraft.world.item.crafting.Recipe",
+    "getResultItem",
+    [
+      "net.minecraft.core.HolderLookup$Provider"
+    ]
+  ],
+  "RECIPE_W": [
+    "net.minecraft.world.item.crafting.ShapedRecipe",
+    "getWidth",
+    []
+  ],
+  "RECIPE_H": [
+    "net.minecraft.world.item.crafting.ShapedRecipe",
+    "getHeight",
+    []
+  ],
+  "INGREDIENT_ITEMS": [
+    "net.minecraft.world.item.crafting.Ingredient",
+    "getItems",
+    []
+  ],
+  "INGREDIENT_EMPTY": [
+    "net.minecraft.world.item.crafting.Ingredient",
+    "isEmpty",
+    []
+  ],
+  "STACK_ITEM": [
+    "net.minecraft.world.item.ItemStack",
+    "getItem",
+    []
+  ],
+  "STACK_COUNT": [
+    "net.minecraft.world.item.ItemStack",
+    "getCount",
+    []
+  ],
+  "STACK_EMPTY": [
+    "net.minecraft.world.item.ItemStack",
+    "isEmpty",
+    []
+  ],
+  "REMAINDER": [
+    "net.minecraft.world.item.Item",
+    "getCraftingRemainingItem",
+    []
+  ],
+  "HAS_REMAINDER": [
+    "net.minecraft.world.item.Item",
+    "hasCraftingRemainingItem",
+    []
+  ],
+  "COMPONENT_PATCH": [
+    "net.minecraft.world.item.ItemStack",
+    "getComponentsPatch",
+    []
+  ],
+  "PATCH_EMPTY": [
+    "net.minecraft.core.component.DataComponentPatch",
+    "isEmpty",
+    []
+  ],
+  "COMPONENT_TYPE": "net.minecraft.core.component.DataComponentType",
+  "COMPONENT_REG": [
+    "net.minecraft.core.registries.BuiltInRegistries",
+    "DATA_COMPONENT_TYPE"
+  ],
+  "ITEM_COMPONENTS": [
+    "net.minecraft.world.item.Item",
+    "components",
+    []
+  ],
+  "COMPONENT_KEYS": [
+    "net.minecraft.core.component.DataComponentMap",
+    "keySet",
+    []
+  ],
+  "COMPONENT_GET": [
+    "net.minecraft.core.component.DataComponentMap",
+    "get",
+    [
+      "net.minecraft.core.component.DataComponentType"
+    ]
+  ],
+  "COMPONENT_CODEC": [
+    "net.minecraft.core.component.DataComponentType",
+    "codec",
+    []
+  ],
+  "REGISTRY_OPS": "net.minecraft.resources.RegistryOps",
+  "OPS_CREATE": [
+    "net.minecraft.resources.RegistryOps",
+    "create",
+    [
+      "com.mojang.serialization.DynamicOps",
+      "net.minecraft.core.HolderLookup$Provider"
+    ]
+  ],
+  "REGISTRY_TAGS": [
+    "net.minecraft.core.Registry",
+    "getTags",
+    []
+  ],
+  "TAG_LOCATION": [
+    "net.minecraft.tags.TagKey",
+    "location",
+    []
+  ],
+  "HOLDER_STREAM": [
+    "net.minecraft.core.HolderSet",
+    "stream",
+    []
+  ],
+  "HOLDER_VALUE": [
+    "net.minecraft.core.Holder",
+    "value",
+    []
+  ]
+}

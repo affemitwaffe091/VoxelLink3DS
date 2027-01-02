@@ -1,0 +1,8 @@
+#include "native_gui_projection.hpp"
+#include "gui_sprite_catalog.hpp"
+#include <cassert>
+#include <fstream>
+#include <sstream>
+#include <cstdio>
+static bool load(const std::vector<uint8_t>& v,mc::GuiSpriteCatalog& catalog){std::istringstream s(std::string(v.begin(),v.end()),std::ios::binary);return catalog.load(s,779);}
+int main(int argc,char** argv){assert(argc==3);mc::ResourceProgress p;mc::NativeAssetArchive arc;assert(arc.open_verified(argv[1],779,p));std::vector<uint8_t> v,layer;mc::NativeGuiReport r;assert(mc::project_native_gui_sprites(arc,779,p,v,r)&&r.sprites==503&&r.unsupported==1);mc::GuiSpriteCatalog catalog;assert(load(v,catalog));auto* hotbar=catalog.lookup("sprites/hud/hotbar");assert(hotbar&&hotbar->width==182&&hotbar->height==22);auto* heart=catalog.lookup("sprites/hud/heart/full");assert(heart&&heart->width==9&&heart->height==9);auto saved_heart=heart->rgba;mc::LocalResourcePack pack;std::ifstream zip(argv[2],std::ios::binary);assert(pack.load(zip,"",true)&&arc.set_resource_layers({&pack}));assert(mc::project_native_gui_sprites(arc,779,p,layer,r)&&load(layer,catalog));auto* replacement=catalog.lookup("sprites/hud/heart/full");assert(replacement&&replacement->rgba!=saved_heart&&replacement->rgba[0]==23&&replacement->rgba[1]==201);assert(catalog.lookup("sprites/hud/hotbar")->width==182);assert(!catalog.lookup("../secret")&&!catalog.lookup("container/villager"));layer.push_back(1);assert(!load(layer,catalog)&&catalog.size()==503);printf("Exact owner 503 GUI sprites (%llu compressed bytes), hotbar 182x22, heart 9x9, upper pack replacement and baseline fallback PASS\n",(unsigned long long)r.png_bytes);}

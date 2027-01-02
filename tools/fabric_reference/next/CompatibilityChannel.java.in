@@ -1,0 +1,57 @@
+package voxellink.reference;
+
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.metadata.ModOrigin;
+import java.io.*;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.util.*;
+
+/** Exact explicit native compatibility evidence. No arbitrary Java mod ACK. */
+final class CompatibilityChannel {
+    private static final String MODULE="voxel_fixture";
+    record Payload(byte[] bytes) implements @PAYLOAD@ {
+        static final @PAYLOAD_ID@<Payload> ID=new @PAYLOAD_ID@<>(@IDENTIFIER@.@ID_CREATE@(MODULE,"compatibility/v1"));
+        static final @STREAM_CODEC@<@PACKET_BUF@,Payload> CODEC=new @STREAM_CODEC@<>() {
+            public Payload decode(@PACKET_BUF@ b){int n=b.readableBytes();if(n<1||n>512)throw new IllegalArgumentException("Invalid compatibility payload length");byte[] data=new byte[n];b.readBytes(data);return new Payload(data);}
+            public void encode(@PACKET_BUF@ b,Payload p){if(p.bytes.length<1||p.bytes.length>512)throw new IllegalArgumentException("Invalid compatibility payload length");b.writeBytes(p.bytes);}
+        };
+        public @PAYLOAD_ID@<? extends @PAYLOAD@> @PAYLOAD_TYPE@(){return ID;}
+    }
+    private static volatile byte[] evidence;
+    static void initialize(){
+        PayloadTypeRegistry.configurationS2C().register(Payload.ID,Payload.CODEC);
+        ServerLifecycleEvents.SERVER_STARTED.register(server->{try{evidence=build();}catch(Exception e){evidence=null;System.err.println("VoxelLink compatibility witness unavailable: "+e.getClass().getSimpleName());}});
+        // Fabric RegistrySyncManager queues its direct task during this same
+        // event. The immediate send happens after real channel registration,
+        // before any queued task can send registry chunks/await COMPLETE.
+        ServerConfigurationConnectionEvents.BEFORE_CONFIGURE.register((handler,server)->{
+            byte[] current=evidence;if(current!=null&&ServerConfigurationNetworking.canSend(handler,Payload.ID))ServerConfigurationNetworking.send(handler,new Payload(current));
+        });
+    }
+    private static void v(DataOutputStream o,int n)throws IOException{if(n<0)throw new IOException("negative VarInt");while((n&~127)!=0){o.write((n&127)|128);n>>>=7;}o.write(n);}
+    private static void s(DataOutputStream o,String value)throws IOException {byte[] bytes=value.getBytes(StandardCharsets.US_ASCII);if(!value.equals(new String(bytes,StandardCharsets.US_ASCII))||bytes.length>192||bytes.length==0)throw new IOException("invalid compatibility token");for(byte b:bytes)if(b<33||b>126)throw new IOException("invalid compatibility token");v(o,bytes.length);o.write(bytes);}
+    private record Artifact(String id,String version,int size,byte[] sha1,byte[] sha512){}
+    private static Artifact artifact(String id,String version,Path path)throws Exception {
+        long length=Files.size(path);if(!Files.isRegularFile(path)||length<=0||length>192L*1024*1024)throw new IOException("artifact size");MessageDigest one=MessageDigest.getInstance("SHA-1"),two=MessageDigest.getInstance("SHA-512");byte[] scratch=new byte[8192];long n=0;try(InputStream in=Files.newInputStream(path)){for(int k;(k=in.read(scratch))>=0;){if(k==0)continue;n+=k;if(n>length)throw new IOException("artifact changed");one.update(scratch,0,k);two.update(scratch,0,k);}}if(n!=length)throw new IOException("artifact changed");return new Artifact(id,version,(int)n,one.digest(),two.digest());
+    }
+    private static byte[] artifactDigest(String game,String loader,String api)throws Exception {
+        TreeMap<String,Artifact> artifacts=new TreeMap<>();long total=0;
+        for(var container:FabricLoader.getInstance().getAllMods()){
+            String id=container.getMetadata().getId();if(Set.of("minecraft","java","fabricloader").contains(id)||container.getContainingMod().isPresent())continue;
+            ModOrigin origin=container.getOrigin();if(origin.getKind()!=ModOrigin.Kind.PATH||origin.getPaths().size()!=1)throw new IOException("unsupported mod origin");Artifact a=artifact(id,container.getMetadata().getVersion().getFriendlyString(),origin.getPaths().get(0));total+=a.size;if(artifacts.put(id,a)!=null||artifacts.size()>64||total>512L*1024*1024)throw new IOException("artifact set budget");
+        }
+        if(!artifacts.containsKey("fabric-api")||!artifacts.containsKey(MODULE))throw new IOException("required artifact absent");MessageDigest hash=MessageDigest.getInstance("SHA-256");try(DataOutputStream out=new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(),hash))){out.write("VL-FABRIC-IDENTITY-1\0".getBytes(StandardCharsets.US_ASCII));out.writeInt(767);s(out,game);s(out,loader);s(out,api);v(out,artifacts.size());for(Artifact a:artifacts.values()){s(out,a.id);s(out,a.version);out.writeInt(a.size);out.write(a.sha1);out.write(a.sha512);}}return hash.digest();
+    }
+    private static byte[] blockDigest()throws Exception {
+        Object registry=VoxelFixture.registry("BUILTIN_BLOCK");TreeMap<String,Object> blocks=new TreeMap<>();for(Object value:(Iterable<?>)registry)blocks.put(VoxelFixture.name(registry,value),value);if(blocks.size()>16384)throw new IOException("block count");MessageDigest hash=MessageDigest.getInstance("SHA-256");int total=0;
+        try(DataOutputStream out=new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(),hash))){out.write("VL-FABRIC-BLOCKSTATES-1\0".getBytes(StandardCharsets.US_ASCII));v(out,blocks.size());for(var row:blocks.entrySet()){s(out,row.getKey());Object block=row.getValue(),def=VoxelFixture.call(block,"STATE_DEF");List<?> states=(List<?>)VoxelFixture.call(def,"STATES");int index=states.indexOf(VoxelFixture.call(block,"DEFAULT_STATE"));if(index<0||states.isEmpty()||total+states.size()>65536)throw new IOException("state order");total+=states.size();v(out,index);v(out,states.size());TreeMap<String,Object> props=new TreeMap<>();for(Object p:(Iterable<?>)VoxelFixture.call(def,"PROPERTIES"))props.put((String)VoxelFixture.call(p,"PROPERTY_NAME"),p);if(props.size()>16)throw new IOException("property cap");for(Object state:states){v(out,props.size());for(var property:props.entrySet()){s(out,property.getKey());Object value=VoxelFixture.call(state,"STATE_VALUE",new Class<?>[]{VoxelFixture.c("PROPERTY")},property.getValue());s(out,(String)VoxelFixture.call(property.getValue(),"PROPERTY_VALUE_NAME",new Class<?>[]{Comparable.class},value));}}}}
+        return hash.digest();
+    }
+    private static byte[] build()throws Exception {String game=VoxelFixture.version("minecraft"),loader=VoxelFixture.version("fabricloader"),api=VoxelFixture.version("fabric-api"),version=VoxelFixture.version(MODULE);if(!game.equals("1.21.1"))throw new IOException("game version");byte[] art=artifactDigest(game,loader,api),states=blockDigest();ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(bytes)){v(out,1);s(out,game);s(out,loader);s(out,api);s(out,MODULE);s(out,version);out.write(art);out.write(states);}if(bytes.size()>512)throw new IOException("payload cap");System.out.println("VOXELLINK_COMPATIBILITY_WITNESS "+HexFormat.of().formatHex(art)+" "+HexFormat.of().formatHex(states));return bytes.toByteArray();}
+}

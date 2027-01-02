@@ -76,6 +76,13 @@ static void bad(const Bytes& png) {
     ModTexturePixels out{},before;before.fill(88);out=before;
     assert(!decode_mod_png16(png.data(),png.size(),out)&&out==before);
 }
+static void pack_scale_test(){
+    Bytes raw;ModTexturePixels expected{};
+    for(unsigned y=0;y<32;++y){raw.push_back(0);for(unsigned x=0;x<32;++x){raw.insert(raw.end(),{uint8_t(x),uint8_t(y),77,255});}}
+    auto png=first(6,8,32,32);finish(png,raw);bad(png);
+    for(unsigned y=0;y<16;++y)for(unsigned x=0;x<16;++x){auto* v=expected.data()+(y*16+x)*4;v[0]=uint8_t(x*2+1);v[1]=uint8_t(y*2+1);v[2]=77;v[3]=255;}
+    ModTexturePixels out{};assert(decode_pack_png16(png.data(),png.size(),out)&&out==expected);
+}
 static Bytes rgba_test() {
     Bytes image(16*16*4);
     ModTexturePixels expected{};
@@ -169,6 +176,7 @@ static void invalid_test(const Bytes& valid) {
     assert(!load_mod_png16(oversize,out)&&out==before);
 }
 int main() {
+    pack_scale_test();
     const auto example=rgba_test();
     rgb_gray_test();
     packed_test();

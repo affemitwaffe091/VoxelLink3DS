@@ -1,0 +1,6 @@
+#include "actor_skins.hpp"
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+using namespace mc;
+int main(int argc,char** argv){assert(argc==2);ActorSkinCatalog catalog;std::ifstream in(argv[1],std::ios::binary);assert(catalog.load(in,779)&&catalog.models()==192&&catalog.equipment()==30);ActorSkinInput actor;actor.exact_name="minecraft:ravager";actor.allow_visual_default=true;auto ravager=catalog.build(actor,{});assert(ravager.supported&&ravager.mesh.vertices.size()>=300);actor.exact_name="minecraft:evoker_fangs";auto concealed=catalog.build(actor,{});assert(concealed.supported&&concealed.hidden&&concealed.mesh.vertices.empty());actor.effect_progress=.18;auto open=catalog.build(actor,{});actor.effect_progress=.65;auto closed=catalog.build(actor,{});assert(open.supported&&closed.supported&&open.mesh.vertices.size()==closed.mesh.vertices.size()&&open.mesh.vertices.size()==180);bool movement=false;for(size_t i=0;i<open.mesh.vertices.size();++i)movement|=open.mesh.vertices[i].x!=closed.mesh.vertices[i].x||open.mesh.vertices[i].y!=closed.mesh.vertices[i].y;assert(movement);puts("Authorized owner 192-model recipe, ravager textured geometry and event-gated articulated fangs PASS");}

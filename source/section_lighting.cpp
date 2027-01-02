@@ -119,6 +119,22 @@ void WorldLighting::erase_column(int32_t x,int32_t z,std::vector<SectionPos>* in
         if(it->first.z==z){if(invalidated)invalidated->push_back(it->first);bytes_-=charge(it->second);it=records_.erase(it);}else ++it;
     }
 }
+static uint16_t face_light_cell(const SectionLightSnapshot& s,int x,int y,int z,int axis,int dir){
+    if(!s.valid()||x<0||x>=16||y<0||y>=16||z<0||z>=16||axis<0||axis>2||(dir!=1&&dir!=-1))return 0;
+    if(axis==0)x+=dir;else if(axis==1)y+=dir;else z+=dir;
+    return s.cells[((y+1)*18+z+1)*18+x+1];
+}
+uint16_t face_sky_loss(const SectionLightSnapshot& s,int x,int y,int z,int axis,int dir){
+    const auto cell=face_light_cell(s,x,y,z,axis,dir);
+    if((cell&768)!=768)return 0;
+    const unsigned sky=cell&15,block=(cell>>4)&15;
+    if(sky<=block)return 0;
+    // Existing exact daytime curve .1 + .9*level/15 = (5+3*level)/50.
+    // Quantized fraction permits a uniform day/night change on GPU without
+    // touching worker geometry or reducing actual block illumination.
+    const unsigned denom=5+3*sky;
+    return uint16_t((256u*3*(sky-block)+denom/2)/denom);
+}
 float face_light(const SectionLightSnapshot& s,int x,int y,int z,int axis,int dir){
     if(!s.valid()||x<0||x>=16||y<0||y>=16||z<0||z>=16||axis<0||axis>2||(dir!=1&&dir!=-1))return 1.f;
     if(axis==0)x+=dir;else if(axis==1)y+=dir;else z+=dir;

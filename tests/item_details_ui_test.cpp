@@ -1,0 +1,7 @@
+#include "item_details_ui.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace mc;
+std::string item_name(const ItemStack&){return "Neutral Item";}
+bool registry(void*,const char*,uint32_t id,std::string& name){name="Neutral registered "+std::to_string(id);return true;}
+int main(){InventoryView view;view.count=1;auto& cell=view.cells[0];cell.known=true;cell.item={1,1,false};cell.item.potion_present=true;cell.item.potion_hash_known=true;cell.item.potion_color_present=true;cell.item.potion_color=32;cell.item.enchantments={{1,2}};cell.item.enchant_present=cell.item.enchant_hash_known=true;auto target=std::make_shared<LodestoneTarget>();target->target_known=true;target->dimension="minecraft:overworld";target->pos={12,-54,-21};cell.item.lodestone=target;cell.item.lodestone_hash_known=true;ItemDetailsUi ui;assert(!ui.open(view,0,0,0,0,{},item_name,registry,nullptr));assert(ui.open(view,0,1,0,0,{},item_name,registry,nullptr)&&ui.valid(1,0,true,0));bool coordinate=false,registered=false;for(const auto& line:ui.lines){coordinate|=line.find("12 / -54 / -21")!=line.npos;registered|=line.find("Neutral registered")!=line.npos;}assert(coordinate&&registered&&!ui.valid(1,1,true,0)&&!ui.valid(2,0,true,0));ui.close();assert(!ui.visible&&ui.lines.empty());cell.known=false;assert(!ui.open(view,0,1,0,0,{},item_name,registry,nullptr));puts("Observed item detail snapshot, exact registry/lodestone, unknown refusal and modal generation PASS");}

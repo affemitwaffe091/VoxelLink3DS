@@ -1,4 +1,7 @@
 #include "mc_protocol.hpp"
+#include "connection_dial.hpp"
+#include <thread>
+#include <chrono>
 #include <cassert>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -16,7 +19,14 @@ int main(){
     assert(listen(fd,1)==0);
     assert(s.connect("127.0.0.1",ntohs(a.sin_port),500));
     int peer=accept(fd,nullptr,nullptr);assert(peer>=0);
-    close(peer);s.close();close(fd);
+    close(peer);s.close();
+    {
+        mc::Endpoint endpoint{"127.0.0.1",ntohs(a.sin_port),true};mc::ConnectionDialJob job(endpoint,5,500,50);
+        job.run();assert(job.done()&&job.ready());peer=accept(fd,nullptr,nullptr);assert(peer>=0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(70));
+        assert(!job.ready()&&job.error().find("expired")!=std::string::npos);close(peer);
+    }
+    close(fd);
     assert(!s.connect("127.0.0.1",0,500));
     std::cout<<"bounded TCP, refusal and reconnect passed\n";
 }

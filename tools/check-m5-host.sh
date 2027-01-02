@@ -22,6 +22,6 @@ run_ms,mode,core_tag,count,dropped,total_us,p50_us,p95_us,p99_us,max_us,worst1_l
 43,empty,3,0,0,0,0,0,0,0,0.000,0
 CSV
 python3 tools/verify-trace-binary.py build/host/trace-summary.csv build/host/trace.bin
-$CXX $CXXFLAGS tests/vanilla_status_only.cpp source/mc_protocol.cpp source/wire.cpp source/mc_crypto779.cpp -lz -lcrypto -o build/host/vanilla_status_only
+$CXX $CXXFLAGS tests/vanilla_status_only.cpp source/mc_protocol.cpp source/resource_pack_stack.cpp source/resource_pack_local.cpp source/wire.cpp source/mc_crypto779.cpp -lz -lcrypto -o build/host/vanilla_status_only
 python3 tests/run_vanilla_status_fixture.py build/host/vanilla_status_only
 sh tests/run_gameplay_session.sh

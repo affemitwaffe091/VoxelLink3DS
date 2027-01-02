@@ -39,6 +39,15 @@ int main(){
     assert(!latch.take(51,edge));
     assert(latch.capture(100,4,{4,4,0,0,false})&&!latch.take(201,edge)&&latch.expired()==1);
     assert(latch.capture(210,4,{4,4,0,0,false}));latch.clear();assert(!latch.take(211,edge));
+    TouchKeyboard rename;assert(!rename.open(KeyboardPurpose::rename,std::string(51,'a')));
+    assert(rename.open(KeyboardPurpose::rename,std::string(49,'a'))&&rename.touch(145,180));
+    assert(rename.text().size()==50&&!rename.touch(1,80));rename.accept();assert(rename.state()==KeyboardState::accepted);
+    // Plain SELECT local menu is a short-lived edge, not its later held
+    // state, and replay never includes unrelated gameplay buttons.
+    assert(latch.capture(300,4,{4|16,4|16,0,0,false}));
+    assert(latch.take(340,edge)&&edge.down==4&&edge.held==(4|16)&&!edge.touched);
+    assert(!latch.take(341,edge));
+
     std::puts("PASS UI edge expiry and immutable key/touch snapshots");
     std::puts("PASS applet-free endpoint and chat keyboard, bounded ASCII input, touch and console geometry, server vitals HUD");
     return 0;

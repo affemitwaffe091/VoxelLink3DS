@@ -1,0 +1,5 @@
+#include "item_icons.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace mc;
+int main(){ItemIcons icons;constexpr uint32_t item=0x10000001u;ModTexturePixels mod{},pack{},out{};mod[0]=42;mod[3]=255;pack[0]=99;pack[3]=255;ItemIconKind kind=ItemIconKind::flat;assert(icons.set_mod_overlay({{item,{mod,ItemIconKind::model_icon}}}));assert(icons.contains(item)&&icons.has_mod_overlay(item)&&icons.has_overlay(item)&&icons.lookup(item,out,kind)&&out==mod&&kind==ItemIconKind::model_icon);assert(!icons.set_mod_overlay({{1,{pack,ItemIconKind::flat}}})&&icons.lookup_static(item,out,kind)&&out==mod);icons.set_overlay({{item,{pack,ItemIconKind::flat}}});assert(icons.lookup_static(item,out,kind)&&out==pack&&kind==ItemIconKind::flat);icons.set_overlay({});assert(icons.lookup_phase(item,.2,out,kind)&&out==mod&&kind==ItemIconKind::model_icon);icons.clear_mod_overlay();assert(!icons.contains(item)&&!icons.lookup_static(item,out,kind)&&!icons.has_mod_overlay(item));puts("Native mod icon layer survives ordinary override replacement/removal, strict high IDs, exact pixels and disconnect retirement PASS");}

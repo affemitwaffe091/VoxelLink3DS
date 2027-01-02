@@ -10,8 +10,8 @@ std::array<MeshPassBounds,2> compute_mesh_pass_bounds(const CompactMesh& mesh){
         const size_t start=pass?mesh.stats.opaque_vertices:0,end=pass?mesh.vertices.size():mesh.stats.opaque_vertices;
         b.known=true;b.empty=start==end;
         for(size_t i=start;i<end;++i){
-            const auto v=mesh.vertices[i];if(v.pad!=0&&v.pad!=1){b.known=false;break;}
-            const int32_t scale=v.pad?1:16;
+            const auto v=mesh.vertices[i];if(!compact_pad_valid(v)||compact_units(v)>1){b.known=false;break;}
+            const int32_t scale=compact_units(v)?1:16;
             const std::array<int32_t,3> p{int32_t(v.x)*scale,int32_t(v.y)*scale,int32_t(v.z)*scale};
             if(i==start)b.min=b.max=p;
             else for(unsigned axis=0;axis<3;++axis){b.min[axis]=std::min(b.min[axis],p[axis]);b.max[axis]=std::max(b.max[axis],p[axis]);}

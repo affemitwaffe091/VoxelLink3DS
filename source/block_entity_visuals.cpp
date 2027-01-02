@@ -1,5 +1,7 @@
 #include "block_entity_visuals.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <string_view>
 namespace mc {
 namespace {
@@ -25,7 +27,9 @@ struct Reader{
   case 12:return count(k)&&k<=(n-i)/8&&skip(size_t(k)*8);default:return false;}
  }
 };
-// Keep valid UTF-8 scalar bytes; reject controls and invalid sequence forms.
+// Normalize valid Java modified-UTF8 surrogate pairs to canonical UTF-8.
+// Matching official StringTag reads DataInput.readUTF; do not retain isolated
+// surrogates, controls, overlong forms or invalid sequence bytes.
 // A line holds at most 384 UTF-8 bytes. No markup parsing or URL activation.
 void append_text(std::string& out,std::string_view s,bool& partial){
  for(size_t i=0;i<s.size();){
@@ -36,7 +40,17 @@ void append_text(std::string& out,std::string_view s,bool& partial){
   else if(b>=0xf0&&b<=0xf4){len=4;cp=b&7;min=65536;}
   if(!len||len>s.size()-i){partial=true;++i;continue;}
   bool valid=true;for(unsigned j=1;j<len;++j){auto a=uint8_t(s[i+j]);if((a&192)!=128){valid=false;break;}cp=(cp<<6)|(a&63);}
-  if(!valid||cp<min||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)){partial=true;++i;continue;}
+  if(!valid||cp<min||cp>0x10ffff){partial=true;++i;continue;}
+  if(cp>=0xd800&&cp<=0xdbff&&len==3&&s.size()-i>=6){
+   const auto a=uint8_t(s[i+3]),b=uint8_t(s[i+4]),c=uint8_t(s[i+5]);
+   if(a==0xed&&b>=0xb0&&b<=0xbf&&(c&192)==128){
+    const uint32_t low=((a&15u)<<12)|((b&63u)<<6)|(c&63u);
+    cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
+    if(out.size()+4>384){partial=true;return;}
+    out.push_back(char(0xf0|(cp>>18)));out.push_back(char(0x80|((cp>>12)&63)));out.push_back(char(0x80|((cp>>6)&63)));out.push_back(char(0x80|(cp&63)));i+=6;continue;
+   }
+  }
+  if(cp>=0xd800&&cp<=0xdfff){partial=true;i+=len;continue;}
   if(cp<32||(cp>=127&&cp<=159)||(cp>=0x202a&&cp<=0x202e)||(cp>=0x2066&&cp<=0x2069)){partial=true;i+=len;continue;}
   if(out.size()+len>384){partial=true;return;}out.append(s.substr(i,len));i+=len;
  }
@@ -51,14 +65,15 @@ bool identifier(std::string_view s,bool namespace_required){
  while(true){auto slash=path.find('/');auto part=path.substr(0,slash);if(part.empty()||part=="."||part=="..")return false;if(slash==s.npos)break;path.remove_prefix(slash+1);}
  return true;
 }
-bool component(Reader& r,uint8_t t,unsigned d,std::string& out,bool& partial){
+bool component(Reader& r,uint8_t t,unsigned d,std::string& out,bool& partial,bool* literal=nullptr){
  if(!r.enter(d))return false;
  if(t==8){std::string_view text;if(!r.str(text))return false;append_text(out,text,partial);return true;}
- if(t==9){uint8_t typ;uint32_t n;if(!r.byte(typ)||typ>12||!r.count(n)||(!typ&&n)||n>64)return false;while(n--)if(!component(r,typ,d+1,out,partial))return false;return true;}
+ if(t==9){if(literal)*literal=false;uint8_t typ;uint32_t n;if(!r.byte(typ)||typ>12||!r.count(n)||(!typ&&n)||n>64)return false;while(n--)if(!component(r,typ,d+1,out,partial))return false;return true;}
  if(t==10){
   std::string base,extra;bool text=false,ex=false;
   bool ok=r.compound(d,[&](uint8_t typ,std::string_view k,unsigned depth){
-   if(k=="text"||k.empty()){if(text)return false;text=true;return component(r,typ,depth,base,partial);}
+   if(k=="text"||k.empty()){if(text)return false;text=true;if(literal&&(k!="text"||typ!=8))*literal=false;return component(r,typ,depth,base,partial);}
+   if(literal)*literal=false;
    if(k=="extra"){if(ex)return false;ex=true;return component(r,typ,depth,extra,partial);}
    // Nonliteral components are not resolved. Styling/action objects ignored.
    if(k=="translate"||k=="score"||k=="selector"||k=="nbt"||k=="keybind")partial=true;
@@ -66,23 +81,27 @@ bool component(Reader& r,uint8_t t,unsigned d,std::string& out,bool& partial){
   });
   if(!ok)return false;
   if(!text&&!ex)partial=true;
+  if(literal&&!text)*literal=false;
   append_text(out,base,partial);append_text(out,extra,partial);return true;
  }
+ if(literal)*literal=false;
  partial=true;return r.payload(t,d);
 }
 bool sign_face(Reader& r,unsigned d,SignVisualFace& face){
- face.present=true;bool messages=false,color=false,glow=false;
- return r.compound(d,[&](uint8_t t,std::string_view k,unsigned depth){
+ face.present=true;bool messages=false,color=false,glow=false,literal=true;
+ const bool ok=r.compound(d,[&](uint8_t t,std::string_view k,unsigned depth){
   if(k=="messages"){
    if(messages||t!=9)return false;
    messages=true;uint8_t typ;uint32_t n;if(!r.byte(typ)||typ<1||typ>12||!r.count(n)||n!=4)return false;
-   for(auto& line:face.messages)if(!component(r,typ,depth+1,line,face.partial))return false;
+   for(auto& line:face.messages)if(!component(r,typ,depth+1,line,face.partial,&literal))return false;
    return true;
   }
   if(k=="color"){std::string_view s;if(color||t!=8||!r.str(s)||!identifier(s,false))return false;color=true;face.color=s;return true;}
   if(k=="has_glowing_text"){uint8_t b;if(glow||t!=1||!r.byte(b)||b>1)return false;glow=true;face.glowing=b;return true;}
+  if(k=="filtered_messages")literal=false;
   return r.payload(t,depth);
  })&&messages;
+ face.literal_only=ok&&literal&&!face.partial;return ok;
 }
 }
 bool decode_sign_visual(const uint8_t* p,size_t n,SignVisual& out){
@@ -95,6 +114,11 @@ bool decode_sign_visual(const uint8_t* p,size_t n,SignVisual& out){
   return r.payload(t,d);
  })||r.i!=n||(!next.front.present&&!next.back.present))return false;
  out=std::move(next);return true;
+}
+bool decode_sign_editable(const uint8_t* bytes,size_t size,bool back,std::array<std::string,4>& out){
+ SignVisual sign;if(!decode_sign_visual(bytes,size,sign)||sign.waxed)return false;
+ const auto& face=back?sign.back:sign.front;if(!face.present||!face.literal_only||face.partial)return false;
+ out=face.messages;return true;
 }
 bool decode_banner_visual(const uint8_t* p,size_t n,BannerVisual& out){
  if(!p||n<2||n>65536)return false;
@@ -113,6 +137,48 @@ bool decode_banner_visual(const uint8_t* p,size_t n,BannerVisual& out){
   return true;
  })||r.i!=n)return false;
  out=std::move(next);return true;
+}
+bool decode_moving_piston_visual(const uint8_t* p,size_t n,MovingPistonVisual& out){
+ if(!p||n<2||n>65536)return false;
+ Reader r{p,n};uint8_t root;MovingPistonVisual next;bool state=false,facing=false,progress=false,extending=false,source=false;
+ if(!r.byte(root)||root!=10||!r.compound(0,[&](uint8_t t,std::string_view key,unsigned depth){
+  if(key=="blockState"){
+   if(state||t!=10)return false;
+   state=true;bool name=false;
+   return r.compound(depth,[&](uint8_t typ,std::string_view field,unsigned d){
+    if(field=="Name"){std::string_view v;if(name||typ!=8||!r.str(v)||!identifier(v,true))return false;name=true;next.block_name=v;return true;}
+    if(field=="Properties"){
+     if(next.properties_present||typ!=10)return false;
+     next.properties_present=true;
+     return r.compound(d,[&](uint8_t pt,std::string_view property,unsigned){std::string_view value;if(pt!=8||!identifier(property,false)||!r.str(value)||!identifier(value,false)||next.properties.size()>=16||std::any_of(next.properties.begin(),next.properties.end(),[&](const auto& a){return a.key==property;}))return false;next.properties.push_back({std::string(property),std::string(value)});return true;});
+    }
+    return false;
+   })&&name;
+  }
+  if(key=="facing"){uint32_t value;if(facing||t!=3||!r.be(4,value)||value>5)return false;facing=true;next.facing=uint8_t(value);return true;}
+  if(key=="progress"){uint32_t raw;if(progress||t!=5||!r.be(4,raw))return false;std::memcpy(&next.progress,&raw,4);if(!std::isfinite(next.progress)||next.progress<0||next.progress>1)return false;progress=true;return true;}
+  if(key=="extending"||key=="source"){auto& seen=key=="extending"?extending:source;auto& flag=key=="extending"?next.extending:next.source;uint8_t value;if(seen||t!=1||!r.byte(value)||value>1)return false;seen=true;flag=value!=0;return true;}
+  return r.payload(t,depth);
+ })||r.i!=n||!state||!facing||!progress||!extending||!source)return false;
+ std::sort(next.properties.begin(),next.properties.end(),[](const auto& a,const auto& b){return a.key<b.key;});out=std::move(next);return true;
+}
+bool plan_moving_piston_visual(const MovingPistonVisual& value,PistonStateResolve resolve,const void* context,MovingPistonPlan& output){
+ if(!resolve||!identifier(value.block_name,true)||value.facing>5||!std::isfinite(value.progress)||value.progress<0||value.progress>1||value.properties.size()>16||(!value.properties_present&&!value.properties.empty()))return false;
+ uint32_t carried=0;if(!resolve(value.block_name,value.properties,!value.properties_present,carried,context))return false;
+ auto props=value.properties;auto replace=[&](std::string_view key,std::string_view v){for(auto& p:props)if(p.key==key){p.value=v;return true;}return false;};
+ constexpr std::array<std::array<float,3>,6> normals={{{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}};
+ const float shift=value.extending?value.progress-1.f:1.f-value.progress;MovingPistonPlan next;
+ auto& moving=next.parts[0];for(unsigned i=0;i<3;++i)moving.offset[i]=normals[value.facing][i]*shift;moving.state=carried;next.count=1;
+ if(value.block_name=="minecraft:piston_head"){
+  if(!replace("short",value.progress<=.5f?"true":"false")||!resolve(value.block_name,props,false,moving.state,context))return false;
+ }else if(value.source&&!value.extending){
+  const bool sticky=value.block_name=="minecraft:sticky_piston";if(!sticky&&value.block_name!="minecraft:piston")return false;
+  std::string facing;for(const auto& p:props)if(p.key=="facing")facing=p.value;if(facing.empty())return false;
+  std::vector<PistonStateProperty> head={{"facing",facing},{"short",value.progress>=.5f?"true":"false"},{"type",sticky?"sticky":"normal"}};
+  if(!resolve("minecraft:piston_head",head,false,moving.state,context)||!replace("extended","true")||!resolve(value.block_name,props,false,next.parts[1].state,context))return false;
+  next.count=2;
+ }
+ output=next;return true;
 }
 std::string sign_console_preview(const SignVisual& sign,bool back,std::size_t columns){
  const auto& face=back?sign.back:sign.front;

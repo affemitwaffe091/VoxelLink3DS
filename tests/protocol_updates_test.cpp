@@ -16,6 +16,19 @@ static void setup(Protocol& p){
     b.clear();be(b,1,4);b.push_back(0);put_var(b,1);put_string(b,"fixture:world",512);b.insert(b.end(),{1,4,4,0,1,0});auto spawn=spawninfo();b.insert(b.end(),spawn.begin(),spawn.end());b.insert(b.end(),{0,0});packet(p,51,b);p.take_outbound();
 }
 int main(){
+    {Protocol d;setup(d);auto b=frame(33,{8,0,4,'F','u','l','l'});
+      assert(!d.feed(b.data(),b.size())&&d.error()=="Server: Full");}
+    {Protocol d;setup(d);assert(d.send_rotation(90,0,false,true));auto b=d.take_outbound();assert(b==frame(32,{0x42,0xb4,0,0,0,0,0,0,2}));}
+    {Protocol d;setup(d);ClientPreferences779 prefs;Bytes info;
+     assert(encode_client_information779(prefs,info)&&info==Bytes({5,'e','n','_','u','s',8,0,1,127,1,1,0,2}));
+     prefs.locale="de_de";prefs.view_distance=4;prefs.skin_parts=0x41;prefs.main_hand=0;
+     assert(d.set_client_preferences(prefs));assert(d.take_outbound()==frame(14,{5,'d','e','_','d','e',4,0,1,0x41,0,1,0,2}));
+     prefs.view_distance=13;assert(!d.set_client_preferences(prefs)&&d.take_outbound().empty());}
+    {Protocol d;setup(d);packet(d,121,{});d.take_outbound();Bytes rules;put_string(rules,"Neutral fixture rules\nNo actual terms",98301);packet(d,20,rules);
+     const auto first=d.pending_conduct();assert(first.revision&&first.text=="Neutral fixture rules\nNo actual terms"&&d.take_outbound().empty());
+     packet(d,3,{});assert(d.state()==State::config&&d.take_outbound().empty());
+     assert(!d.accept_conduct(first.revision+1));assert(d.accept_conduct(first.revision)&&d.state()==State::play);
+     auto expected=frame(9,{});auto finish=frame(3,{});expected.insert(expected.end(),finish.begin(),finish.end());assert(d.take_outbound()==expected&&!d.pending_conduct().revision);}
     Protocol p;setup(p);
     size_t updates=0,unloads=0,resets=0;
     p.on_forget=[&](int32_t x,int32_t z){assert(x==-2&&z==3);unloads++;};
@@ -33,6 +46,13 @@ int main(){
         bool valid=keep<=3;
         assert(d.feed(encoded.data(),encoded.size())==valid&&calls==unsigned(valid));
         assert(d.state()==(valid?State::play:State::failed));
+    }
+    {Protocol d;setup(d);assert(!d.world_metadata().last_death_known);
+     Bytes r;put_var(r,0);put_string(r,"fixture:world",512);r.insert(r.end(),{0,0,0,1});
+     put_string(r,"the_nether",512);be(r,((uint64_t(-31)&0x3ffffff)<<38)|((uint64_t(49)&0x3ffffff)<<12)|(uint64_t(-1)&4095),8);
+     r.insert(r.end(),{0,63,3});packet(d,85,r);
+     const auto& m=d.world_metadata();assert(m.last_death_known&&m.last_death_dimension=="minecraft:the_nether"&&m.last_death_x==-31&&m.last_death_y==-1&&m.last_death_z==49);
+     auto none=spawninfo();none.push_back(3);packet(d,85,none);assert(!m.last_death_known&&m.last_death_dimension.empty());
     }
     Protocol q;setup(q);q.on_block=[&](int32_t,int32_t,int32_t,uint32_t){assert(false);};
     b.clear();be(b,0,8);put_var(b,2);put_var(b,7<<12);b.push_back(0x80);
@@ -102,10 +122,40 @@ int main(){
     assert(m.difficulty_known&&m.difficulty==3&&m.difficulty_locked&&m.rain_known&&m.rain_level==.25f);
     assert(m.border.center_known&&m.border.x==12.5&&m.border.z==-7&&m.border.new_size==300&&m.border.warning_blocks==3&&m.border.warning_seconds==5);
     assert(m.time_known&&m.game_time==12345&&m.clock_updates.size()==1&&m.clock_updates[0].id==0&&m.clock_updates[0].ticks==24000&&m.clock_updates[0].partial_tick==.5f&&m.clock_updates[0].rate==1);
+    assert(m.local_entity_known&&m.local_entity_id==1);
+    packet(metadata,40,hex("033f800000"));assert(m.game_mode==1);
+    packet(metadata,40,hex("0100000000"));assert(m.raining_known&&m.raining);
+    packet(metadata,40,hex("0200000000"));assert(!m.raining);
+    packet(metadata,40,hex("0b3f800000"));assert(m.immediate_respawn_known&&m.immediate_respawn);
+    packet(metadata,40,hex("0c3f800000"));assert(m.limited_crafting_known&&m.limited_crafting);
+    packet(metadata,131,hex("41a0000001"));packet(metadata,132,Bytes{7});assert(m.ticking_known&&m.tick_rate==20&&m.frozen&&m.tick_steps_known&&m.tick_steps==7);
+    Bytes rules;put_var(rules,2);put_string(rules,"minecraft:keep_inventory",512);put_string(rules,"true",1024);put_string(rules,"minecraft:do_daylight_cycle",512);put_string(rules,"false",1024);packet(metadata,41,rules);
+    assert(m.game_rules.size()==2&&m.game_rules.at("minecraft:keep_inventory")=="true");
+    Bytes change;put_var(change,1);put_string(change,"minecraft:keep_inventory",512);put_string(change,"false",1024);packet(metadata,41,change);assert(m.game_rules.size()==2&&m.game_rules.at("minecraft:keep_inventory")=="false");
+    metadata.take_outbound();Bytes cookie;put_string(cookie,"fixture:ephemeral",512);packet(metadata,22,cookie);auto absent=cookie;absent.push_back(0);assert(metadata.take_outbound()==frame(21,absent));
+    put_var(cookie,3);cookie.insert(cookie.end(),{1,2,3});packet(metadata,123,cookie);assert(metadata.take_outbound().empty());
+    Bytes request;put_string(request,"fixture:ephemeral",512);packet(metadata,22,request);auto present=request;present.insert(present.end(),{1,3,1,2,3});assert(metadata.take_outbound()==frame(21,present));
+    // Same connection reconfiguration retains cookies; no endpoint transfer.
+    {Protocol same;setup(same);packet(same,123,cookie);packet(same,121,{});same.take_outbound();
+     packet(same,0,request);assert(same.take_outbound()==frame(1,present));
+     Bytes updated=request;put_var(updated,0);packet(same,11,updated);packet(same,0,request);
+     auto empty=request;empty.insert(empty.end(),{1,0});assert(same.take_outbound()==frame(1,empty));
+    }
+    {Protocol independent;setup(independent);packet(independent,22,request);assert(independent.take_outbound()==frame(21,absent));}
+    {Protocol bounded;setup(bounded);Bytes large=request;put_var(large,5121);large.resize(large.size()+5121);
+     auto packet=frame(123,large);assert(!bounded.feed(packet.data(),packet.size())&&bounded.error()=="invalid session cookie");}
+
+    packet(metadata,0,{});
     packet(metadata,93,hex("408f400000000000"));assert(m.border.new_size==1000);
     packet(metadata,94,Bytes{7});packet(metadata,95,Bytes{9});assert(m.border.warning_seconds==7&&m.border.warning_blocks==9);
     auto invalid=frame(116,hex("00000000000030390101c0bb013f0000003f800000"));
     assert(!metadata.feed(invalid.data(),invalid.size())&&m.clock_updates[0].ticks==24000&&m.game_time==12345);
+    {Protocol transfer;setup(transfer);int offers=0;transfer.on_transfer=[&](const std::string& host,uint16_t port){++offers;return host=="fixture.example"&&port==25566;};
+     Bytes offer;put_string(offer,"fixture.example",253);put_var(offer,25566);packet(transfer,133,offer);assert(offers==1&&transfer.take_outbound().empty()&&transfer.state()==State::play);
+     Bytes bad;put_string(bad,"https://fixture.example",253);put_var(bad,25566);auto framed=frame(133,bad);assert(!transfer.feed(framed.data(),framed.size())&&offers==1);}
+    Protocol malformed_meta;setup(malformed_meta);packet(malformed_meta,41,rules);auto bad_rules=rules;bad_rules.pop_back();auto wrong_rules=frame(41,bad_rules);assert(!malformed_meta.feed(wrong_rules.data(),wrong_rules.size())&&malformed_meta.world_metadata().game_rules.size()==2);
+    Protocol respawn_meta;setup(respawn_meta);packet(respawn_meta,131,hex("41a0000001"));auto ri=spawninfo();ri.push_back(3);packet(respawn_meta,85,ri);assert(respawn_meta.world_metadata().local_entity_id==1&&respawn_meta.world_metadata().local_entity_known&&respawn_meta.world_metadata().ticking_known);
+
     const auto tag=hex("0a0300076e65757472616c0000001700"); // neutral official compound codec witness
     auto entities_chunk=[&](bool duplicate,bool huge){
         Bytes chunk;be(chunk,uint32_t(-2),4);be(chunk,3,4);put_var(chunk,0);
@@ -149,6 +199,17 @@ int main(){
     // One valid record followed by truncated second record: atomic rejection.
     auto invalid_biomes=frame(14,hex("0200000003fffffffe040001000200000004fffffffe040003"));
     assert(!malformed_biome.feed(invalid_biomes.data(),invalid_biomes.size()));
+    Protocol compact;setup(compact);
+    const auto short_tags=hex("01046974656d01046c6f67730201ac02");
+    packet(compact,138,short_tags);
+    assert(compact.registry_tags().at("minecraft:item").at("minecraft:logs")==std::vector<uint32_t>({1,300}));
+    packet(compact,121,{});
+    packet(compact,13,hex("010776616e696c6c61"));
+    packet(compact,14,short_tags);
+    assert(compact.enabled_features().at(0)=="minecraft:vanilla");
+    assert(compact.registry_tags().at("minecraft:item").at("minecraft:logs").at(1)==300);
+    auto collision=frame(14,hex("01046974656d02046c6f6773000e6d696e6563726166743a6c6f677300"));
+    assert(!compact.feed(collision.data(),collision.size())&&compact.error()=="Duplicate tag ID");
     Protocol tags;setup(tags);
     packet(tags,138,hex("010e6d696e6563726166743a6974656d010b6e65757472616c3a7461670201ac02"));
     assert(tags.tags_revision()==1&&tags.registry_tags().at("minecraft:item").at("neutral:tag")==std::vector<uint32_t>({1,300}));

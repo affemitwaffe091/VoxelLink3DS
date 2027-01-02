@@ -1,0 +1,24 @@
+package voxellink.reference;
+
+/** Original small custom interaction block, ordinary Java reference only. */
+public final class SignalSwitch extends @BLOCK@ {
+    private static final @DIRECTION_PROPERTY@ FACING=@STATE_PROPERTIES@.@FACING@;
+    private static final @BOOLEAN_PROPERTY@ POWERED=@STATE_PROPERTIES@.@POWERED@;
+    public SignalSwitch(@BLOCK_PROPERTIES@ properties){super(properties);this.@REGISTER_DEFAULT@((@BLOCK_STATE@)this.@STATE_DEF@().@STATE_ANY@().@STATE_SET@(FACING,@DIRECTION@.@NORTH@).@STATE_SET@(POWERED,false));}
+    @Override protected void @CREATE_STATE_DEF@(@STATE_BUILDER@<@BLOCK@,@BLOCK_STATE@> builder){builder.@BUILDER_ADD@(FACING,POWERED);}
+    @Override public @BLOCK_STATE@ @GET_PLACEMENT@(@PLACE_CONTEXT@ context){return (@BLOCK_STATE@)this.@DEFAULT_STATE@().@STATE_SET@(FACING,context.@HORIZONTAL_DIRECTION@());}
+    @Override protected @VOXEL_SHAPE@ @GET_SHAPE@(@BLOCK_STATE@ state,@BLOCK_GETTER@ world,@ZERO_POS@ pos,@COLLISION_CONTEXT@ context){
+        @DIRECTION@ facing=(@DIRECTION@)state.@STATE_VALUE@(FACING);
+        if(facing==@DIRECTION@.@NORTH@)return @BOX@(0,2,0,16,14,4);
+        if(facing==@DIRECTION@.@SOUTH@)return @BOX@(0,2,12,16,14,16);
+        if(facing==@DIRECTION@.@WEST@)return @BOX@(0,2,0,4,14,16);
+        return @BOX@(12,2,0,16,14,16);
+    }
+    @Override protected @INTERACTION_RESULT@ @USE_EMPTY_HAND@(@BLOCK_STATE@ state,@LEVEL@ world,@ZERO_POS@ pos,@PLAYER@ player,@HIT_RESULT@ hit){
+        // Actual server authority: normal interaction toggles observed state,
+        // no client-side mutation, no fabricated transaction acknowledgment.
+        if(world.@IS_CLIENT@)return @INTERACTION_RESULT@.@SUCCESS@;
+        boolean changed=world.@SET_BLOCK@(pos,(@BLOCK_STATE@)state.@STATE_SET@(POWERED,!((Boolean)state.@STATE_VALUE@(POWERED))),3);
+        return changed?@INTERACTION_RESULT@.@SUCCESS@:@INTERACTION_RESULT@.@FAIL@;
+    }
+}

@@ -1,0 +1,18 @@
+package voxellink.reference;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import io.netty.buffer.Unpooled;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import com.google.gson.Gson;
+
+/** Actual matching official loaded terrain + light packet bodies, no login. */
+final class ChunkWireWitness {
+    static void initialize(){String output=System.getProperty("voxellink.facts.output");if(output==null)return;ServerLifecycleEvents.SERVER_STARTED.register(server->{try{
+        Object world=VoxelFixture.call(server,"OVERWORLD"),spawn=VoxelFixture.call(world,"SPAWN_POS"),cache=VoxelFixture.call(world,"CHUNK_SOURCE"),light=VoxelFixture.call(cache,"LIGHT_ENGINE_GET"),access=VoxelFixture.call(server,"REGISTRY_ACCESS");int x=Math.floorDiv(((Number)VoxelFixture.call(spawn,"POS_X")).intValue(),16),z=Math.floorDiv(((Number)VoxelFixture.call(spawn,"POS_Z")).intValue(),16);
+        List<Object> manifest=new ArrayList<>();int[][] offsets={{0,0},{1,0},{0,1},{-1,-1}};for(int[] offset:offsets){int cx=x+offset[0],cz=z+offset[1];Object chunk=VoxelFixture.call(cache,"CHUNK_NOW",new Class<?>[]{int.class,int.class},cx,cz);if(chunk==null)throw new IllegalStateException("Requested spawn chunk not fully loaded");Object packet=VoxelFixture.make(VoxelFixture.c("CHUNK_PACKET"),new Class<?>[]{VoxelFixture.c("LEVEL_CHUNK"),VoxelFixture.c("LIGHT_ENGINE"),BitSet.class,BitSet.class},chunk,light,null,null);
+            @REGISTRY_BUF@ buf=new @REGISTRY_BUF@(Unpooled.buffer(),(@REGISTRY_ACCESS_CLASS@)access);byte[] bytes;try{Object codec=VoxelFixture.field(VoxelFixture.c("CHUNK_PACKET"),"CHUNK_CODEC");@STREAM_CODEC@ raw=(@STREAM_CODEC@)codec;raw.encode(buf,packet);int n=buf.readableBytes();if(n<8||n>8*1024*1024)throw new IllegalStateException("Chunk payload cap");bytes=new byte[n];buf.readBytes(bytes);}finally{buf.release();}
+            String name="runtime-chunk-767-"+cx+"-"+cz+".bin";Path dest=Path.of(output).resolveSibling(name),stage=dest.resolveSibling(name+".part");if(Files.exists(dest))throw new IllegalStateException("Existing chunk witness");Files.write(stage,bytes,StandardOpenOption.CREATE_NEW);Files.move(stage,dest,StandardCopyOption.ATOMIC_MOVE);String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));manifest.add(VoxelFixture.row("file",name,"x",cx,"z",cz,"bytes",bytes.length,"sha256",sha));}
+        Path dest=Path.of(output).resolveSibling("runtime-chunks-767.json"),stage=dest.resolveSibling(dest.getFileName()+".part");Files.writeString(stage,new Gson().toJson(VoxelFixture.row("game",VoxelFixture.version("minecraft"),"spawn_chunk_x",x,"spawn_chunk_z",z,"chunks",manifest))+"\n",StandardOpenOption.CREATE_NEW);Files.move(stage,dest,StandardCopyOption.ATOMIC_MOVE);System.out.println("VOXELLINK_CHUNK_WIRE "+manifest.size()+" loaded real spawn chunks");
+    }catch(Exception e){throw new RuntimeException("Official chunk wire witness failed",e);}});}
+}

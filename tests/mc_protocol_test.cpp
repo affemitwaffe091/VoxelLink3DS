@@ -14,8 +14,28 @@ static void wait_for(SocketSession& s,Protocol& p,State target){
     std::abort();
 }
 static void test_errors(){
+    {ServerStatus s;assert(parse_server_status(R"({"version":{"protocol":779,"name":"26.4.1"},"players":{"max":32,"online":7},"description":{"text":"Hello"}})",s));
+     assert(s.protocol==779&&s.version_name=="26.4.1"&&s.online==7&&s.max_players==32&&s.description=="Hello");
+     assert(version_capability(s.protocol).playable()&&!version_capability(767).playable());
+     assert(parse_server_status(R"({"version":{"protocol":767,"name":"1.21"},"description":"Older server"})",s)&&s.protocol==767&&!version_capability(s.protocol).playable());
+     assert(!parse_server_status(R"({"version":{"protocol":779,"protocol":767,"name":"Bad"}})",s)&&s.protocol==767);
+     assert(!parse_server_status(R"({"version":{"protocol":779.0,"name":"Bad"}})",s));
+     assert(parse_server_status(R"({"version":{"protocol":779,"name":"Icon"},"favicon":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwBfC2AYzliH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYBv5yBS8N/7EgAAAAASUVORK5CYII="})",s)&&s.favicon_png.size()==179);
+     assert(parse_server_status(R"({"version":{"protocol":779,"name":"Bad icon"},"favicon":"https://example.invalid/icon.png"})",s)&&s.favicon_png.empty());
+     assert(!parse_server_status(R"({"description":{"version":{"protocol":779,"name":"Bad"}}})",s));
+     assert(!parse_server_status(R"({"version":{"protocol":779,"name":"Bad"},"players":{"max":-1}})",s));
+    }
+    {Protocol p; assert(p.begin_status("localhost",25565,true));p.take_outbound();
+     Bytes body;put_string(body,R"({"version":{"protocol":779,"name":"26.4.1"}})",512);
+     auto status=frame(0,body);assert(p.feed(status.data(),status.size())&&p.state()==State::status);
+     auto ping=p.take_outbound();assert(ping.size()==10&&ping[0]==9&&ping[1]==1);
+     assert(p.feed(ping.data(),ping.size())&&p.state()==State::status_done&&p.status_protocol_matches()&&p.status_latency_ms()>=0);
+    }
     {Protocol p;assert(p.begin_status("localhost",25565));auto b=frame(0,Bytes{2,'x'});assert(!p.feed(b.data(),b.size()));assert(p.state()==State::failed);}
     {Protocol p;assert(p.begin_status("localhost",25565));Bytes b{0x80,0x80,0x80,0x80,0x10};assert(!p.feed(b.data(),b.size()));}
+    {Protocol p;std::array<uint8_t,16> u{};assert(p.begin_local_login("127.0.0.1",25565,"Fixture",u));
+     Bytes reason;put_string(reason,R"({"text":"Server full","extra":[{"text":" - retry later"}],"clickEvent":{"action":"open_url","value":"https://example.invalid"}})",1024);
+     auto b=frame(0,reason);assert(!p.feed(b.data(),b.size())&&p.error()=="Server: Server full - retry later");}
     {Protocol p;std::array<uint8_t,16> u{};assert(!p.begin_local_login("not-local.invalid",25565,"Fixture",u));}
     {Protocol status,p;assert(!p.begin_fixture_login(status));assert(!status.verified_fixture());}
     {Protocol status,p;assert(status.begin_status("192.0.2.1",25565));Bytes body;put_string(body,"{\"version\":{\"name\":\"Synthetic 26.4.1 fixture\",\"protocol\":779},\"players\":{\"max\":1,\"online\":0},\"description\":{\"text\":\"Loopback test only\"}}",512);auto b=frame(0,body);assert(status.feed(b.data(),b.size())&&status.state()==State::status_done&&!status.verified_fixture());assert(!p.begin_fixture_login(status));}

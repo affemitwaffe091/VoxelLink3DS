@@ -12,7 +12,7 @@ p.add_argument('--protocol',type=int,required=True)
 a=p.parse_args()
 if a.protocol != 779: raise SystemExit('unreviewed protocol')
 families={
-  1: {'grass_block','short_grass','tall_grass','fern','large_fern'},
+  1: {'grass_block','short_grass','tall_grass','fern','large_fern','pink_petals','wildflowers'},
   2: {'water'},
   3: {'oak_leaves','jungle_leaves','acacia_leaves','dark_oak_leaves','mangrove_leaves','vine'},
   4: {'leaf_litter'}

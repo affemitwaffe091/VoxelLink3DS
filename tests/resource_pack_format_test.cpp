@@ -1,0 +1,5 @@
+#include "resource_pack_format.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace mc;
+int main(){const PackFormatVersion target{104,0};using S=ResourcePackFormatStatus;auto parse=[&](const char* json){return parse_resource_pack_format(json,target);};assert(parse("{\"pack\":{\"min_format\":[104,0],\"max_format\":[104,1]}}").status==S::compatible);assert(parse("{\"pack\":{\"min_format\":104,\"max_format\":104}}").status==S::compatible);assert(parse("{\"pack\":{\"min_format\":[104,1],\"max_format\":[104,1]}}").status==S::incompatible);assert(parse("{\"pack\":{\"pack_format\":15}}").status==S::incompatible);assert(parse("{\"pack\":{\"supported_formats\":[100,104]}}").status==S::compatible);assert(parse("{\"pack\":{\"supported_formats\":{\"min_inclusive\":105,\"max_inclusive\":104}}}").status==S::malformed);assert(parse("{\"pack\":{}}").status==S::unknown);assert(parse("{\"pack\":{\"min_format\":104}}").status==S::malformed);assert(parse("{\"pack\":{\"min_format\":[104,0],\"max_format\":[104,0],\"max_format\":105}}").status==S::malformed);puts("Bounded modern resource pack format tuples and legacy ranges, unknown/malformed/incompatible distinctions PASS");}

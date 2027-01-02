@@ -22,13 +22,19 @@ EntityModelInput entity_proxy(const char* name,const EntityState& e){
     out.id=e.id;out.position=e.visual_position;out.yaw=e.visual_yaw;
     out.width=.30f;out.height=.30f;out.color=0x9ca9b9ff;
     if(!name)return out;
-    if(std::strcmp(name,"minecraft:item")==0){
-        out.width=.25f;out.height=.25f;out.color=0xc4a36aff;
-    }else if(std::strcmp(name,"minecraft:player")==0||std::strcmp(name,"minecraft:zombie")==0||
-             std::strcmp(name,"minecraft:skeleton")==0){
-        out.width=.60f;out.height=1.80f;out.articulated=true;
-        out.color=std::strcmp(name,"minecraft:zombie")==0?0x658553ff:0x9ca9b9ff;
-    }
+    struct DefaultShape {const char* name;float width,height;};
+    static constexpr DefaultShape shapes[]={
+#include "entity_bounds_visual_779.inc"
+    };
+    auto found=std::lower_bound(std::begin(shapes),std::end(shapes),name,[](const auto& a,const char* b){return std::strcmp(a.name,b)<0;});
+    if(found!=std::end(shapes)&&std::strcmp(found->name,name)==0){out.width=found->width;out.height=found->height;}
+    static constexpr const char* humanoids[]={"minecraft:player","minecraft:zombie","minecraft:skeleton","minecraft:husk","minecraft:stray",
+      "minecraft:drowned","minecraft:wither_skeleton","minecraft:armor_stand","minecraft:piglin","minecraft:piglin_brute",
+      "minecraft:zombified_piglin","minecraft:pillager","minecraft:vindicator","minecraft:evoker","minecraft:illusioner"};
+    out.articulated=std::any_of(std::begin(humanoids),std::end(humanoids),[&](const char* n){return std::strcmp(name,n)==0;});
+    if(std::strcmp(name,"minecraft:item")==0)out.color=0xc4a36aff;
+    else if(std::strcmp(name,"minecraft:zombie")==0||std::strcmp(name,"minecraft:drowned")==0)out.color=0x658553ff;
+    out.moving=e.velocity_known&&(std::abs(e.velocity.x)+std::abs(e.velocity.z)>.001);
     return out;
 }
 bool proxy_contains_camera(const EntityModelInput& e,Vec3 camera,double margin){

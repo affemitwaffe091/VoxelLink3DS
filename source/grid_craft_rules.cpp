@@ -33,7 +33,7 @@ bool GridCraftRules::permits(const std::array<ItemStack,4>& grid,ItemStack resul
     if(!result.complete||!result.item||result.count<=0)return false;
     std::array<uint32_t,4> shaped{};
     for(size_t i=0;i<4;++i){
-        auto e=grid[i];if(!e.complete||(e.count!=0&&e.count!=1)||(e.item==0)!=(e.count==0))return false;
+        auto e=grid[i];if(!e.complete||(e.count<0||e.count>65535)||(e.item==0)!=(e.count==0))return false;
         shaped[i]=e.item;
     }
     auto shapeless=shaped;std::sort(shapeless.begin(),shapeless.end());

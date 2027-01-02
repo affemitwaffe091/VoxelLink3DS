@@ -79,6 +79,7 @@ size_t tokens(std::string_view line,std::string_view (&out)[12]) {
         p=end+1;
     }
 }
+bool signed_integer(std::string_view s,int lo,int hi,int& out){if(s.empty()||s.size()>5)return false;bool negative=s[0]=='-';size_t i=negative?1:0;if(i==s.size())return false;int n=0;for(;i<s.size();++i){if(s[i]<'0'||s[i]>'9')return false;n=n*10+s[i]-'0';}if(negative)n=-n;if(n<lo||n>hi)return false;out=n;return true;}
 bool dimension(std::string_view s,uint16_t& out) {
     if (s.empty() || s.size()>4) return false;
     unsigned n=0;
@@ -206,7 +207,8 @@ bool ModAssetCatalog::load(std::istream& in) {
     ModAssetCatalog next;
     std::string line;
     size_t total=0,binding_count=0,state_count=0,element_count=0;
-    if(line_read(in,line,total)!=Line::ok||line!="VLM1")return false;
+    if(line_read(in,line,total)!=Line::ok||(line!="VLM1"&&line!="VLM2"))return false;
+    const bool precise=line=="VLM2";
     while(line_read(in,line,total)==Line::ok) {
         if(line=="END") {
             if(line_read(in,line,total)!=Line::done) return false;
@@ -214,6 +216,7 @@ bool ModAssetCatalog::load(std::istream& in) {
             models_.swap(next.models_);
             blockstates_.swap(next.blockstates_);
             matchstates_.swap(next.matchstates_);
+            matchtransforms_.swap(next.matchtransforms_);
             return true;
         }
         std::string_view t[12];
@@ -252,6 +255,25 @@ bool ModAssetCatalog::load(std::istream& in) {
             auto& target=m->second.faces[dir-directions];
             if(!target.empty())return false;
             target=t[3];
+        } else if(precise&&n==10&&t[0]=="boxq4") {
+            auto m=next.models_.find(t[1]);int index=0;
+            if(m==next.models_.end()||m->second.geometry!=ModGeometry::elements||m->second.elements.size()>=64||element_count>=8192||!signed_integer(t[2],0,63,index)||size_t(index)!=m->second.elements.size()||(t[9]!="0"&&t[9]!="1"))return false;
+            ModElement e{};e.precise_pos=true;e.shade=t[9]=="1";unsigned flat=0;
+            for(unsigned a=0;a<3;++a){int lo=0,hi=0;if(!signed_integer(t[3+a],-256,512,lo)||!signed_integer(t[6+a],-256,512,hi)||lo>hi)return false;flat+=lo==hi;e.from_q4[a]=int16_t(lo);e.to_q4[a]=int16_t(hi);e.from[a]=uint8_t(std::clamp(lo/16,0,16));e.to[a]=uint8_t(std::clamp(hi/16,0,16));}
+            if(flat>1)return false;
+            m->second.elements.push_back(std::move(e));++element_count;
+        } else if(precise&&n==9&&t[0]=="boxrotation") {
+            auto m=next.models_.find(t[1]);int index=0,axis=0,angle=0;
+            if(m==next.models_.end()||m->second.geometry!=ModGeometry::elements||!signed_integer(t[2],0,63,index)||size_t(index)>=m->second.elements.size()||!signed_integer(t[6],0,2,axis)||!signed_integer(t[7],-2,2,angle)||!angle||(t[8]!="0"&&t[8]!="1"))return false;
+            auto& e=m->second.elements[index];if(!e.precise_pos||e.rotation.present)return false;for(unsigned a=0;a<3;++a){int origin=0;if(!signed_integer(t[3+a],-256,512,origin))return false;e.rotation.origin_q4[a]=int16_t(origin);}
+            e.rotation.present=true;e.rotation.axis=uint8_t(axis);e.rotation.angle_steps=int8_t(angle);e.rotation.rescale=t[8]=="1";
+        } else if(precise&&n==11&&t[0]=="boxfaceq4") {
+            auto m=next.models_.find(t[1]);int index=0,dir=0,rotation=0;
+            if(m==next.models_.end()||m->second.geometry!=ModGeometry::elements||!signed_integer(t[2],0,63,index)||size_t(index)>=m->second.elements.size()||!signed_integer(t[3],0,5,dir)||(t[4]!="0"&&t[4]!="1")||!signed_integer(t[10],0,3,rotation))return false;
+            auto& e=m->second.elements[index];auto& f=e.faces[dir];if(!e.precise_pos||!f.texture.empty())return false;f.cull=t[4]=="1";if(f.cull&&(dir%2?e.to_q4[dir/2]:e.from_q4[dir/2])!=(dir%2?256:0))return false;
+            for(unsigned k=0;k<4;++k){int uv=0;if(!signed_integer(t[5+k],0,256,uv))return false;f.uv_q4[k]=uint16_t(uv);f.uv[k]=uint8_t(uv/16);}
+            if(f.uv_q4[0]>=f.uv_q4[2]||f.uv_q4[1]>=f.uv_q4[3]||(t[9][0]=='#'?!valid_slot(t[9].substr(1)):!valid_mod_id(t[9])))return false;
+            f.precise_uv=true;f.rotation=uint8_t(rotation);f.texture=t[9];
         } else if(n==9&&t[0]=="box") {
             auto m=next.models_.find(t[1]);
             auto integer=[](std::string_view s,uint8_t& x){if(s.empty()||s.size()>2)return false;unsigned v=0; for(char c:s){if(c<'0'||c>'9')return false;v=v*10+c-'0';}if(v>16)return false;x=static_cast<uint8_t>(v);return true;};
@@ -262,29 +284,31 @@ bool ModAssetCatalog::load(std::istream& in) {
             for(unsigned a=0;a<3;++a)
                 if(!integer(t[3+a],e.from[a])||!integer(t[6+a],e.to[a])||e.from[a]>=e.to[a])return false;
             m->second.elements.push_back(std::move(e));++element_count;
-        } else if(n==10&&t[0]=="boxface") {
+        } else if((n==10||n==11)&&t[0]=="boxface") {
             auto m=next.models_.find(t[1]);
             auto integer=[](std::string_view s,uint8_t& x){if(s.empty()||s.size()>2)return false;unsigned v=0;for(char c:s){if(c<'0'||c>'9')return false;v=v*10+c-'0';}if(v>16)return false;x=static_cast<uint8_t>(v);return true;};
             uint8_t index=0,dir=0;
             if(m==next.models_.end()||m->second.geometry!=ModGeometry::elements||
                !integer(t[2],index)||index>=m->second.elements.size()||!integer(t[3],dir)||dir>=6)return false;
             auto& e=m->second.elements[index];auto& f=e.faces[dir];
-            if(!f.texture.empty()||(t[4]!="0"&&t[4]!="1"))return false;
+            if(e.precise_pos||!f.texture.empty()||(t[4]!="0"&&t[4]!="1"))return false;
             f.cull=t[4]=="1";
             if(f.cull&&((dir%2?e.to[dir/2]:e.from[dir/2])!=(dir%2?16:0)))return false;
             for(unsigned u=0;u<4;++u)if(!integer(t[5+u],f.uv[u]))return false;
             if(f.uv[0]>=f.uv[2]||f.uv[1]>=f.uv[3])return false;
             if(t[9][0]=='#'?!valid_slot(t[9].substr(1)):!valid_mod_id(t[9]))return false;
-            f.texture=t[9];
-        } else if(n==4&&(t[0]=="state"||t[0]=="match")) {
-            bool match=t[0]=="match";
+            if(n==11&&(t[10].size()!=1||t[10][0]<'0'||t[10][0]>'3'))return false;
+            f.rotation=n==11?uint8_t(t[10][0]-'0'):0;f.texture=t[9];
+        } else if((n==4&&(t[0]=="state"||t[0]=="match"))||(n==8&&t[0]=="matchrot")) {
+            bool rotated=t[0]=="matchrot",match=t[0]=="match"||rotated;
             if(state_count>=8192||!valid_mod_id(t[1])||
-               (!valid_mod_id(t[3])&&!(match&&t[3]=="-"))) return false;
+               (!valid_mod_id(t[3])&&!(match&&!rotated&&t[3]=="-"))) return false;
             auto key=t[2]=="-" ? std::string_view{} : t[2];
             auto& target=match?next.matchstates_:next.blockstates_;
             const auto& other=match?next.blockstates_:next.matchstates_;
             if(other.count(std::string(t[1]))||!valid_state(key)||!target[std::string(t[1])]
                 .emplace(std::string(key),std::string(t[3])).second) return false;
+            if(rotated){for(unsigned i=4;i<=6;++i)if(t[i].size()!=1||t[i][0]<'0'||t[i][0]>'3')return false;if(t[7]!="0"&&t[7]!="1")return false;ModVariantTransform tr{uint8_t(t[4][0]-'0'),uint8_t(t[5][0]-'0'),uint8_t(t[6][0]-'0'),t[7]=="1"};if(!next.matchtransforms_[std::string(t[1])].emplace(std::string(key),tr).second)return false;}
             ++state_count;
         } else return false;
     }
@@ -298,7 +322,8 @@ const ModModel* ModAssetCatalog::find_model(std::string_view id) const {
     auto it=models_.find(id);
     return it==models_.end()?nullptr:&it->second;
 }
-const std::string* ModAssetCatalog::block_model_id(std::string_view block,std::string_view state) const {
+const std::string* ModAssetCatalog::block_model_id(std::string_view block,std::string_view state,ModVariantTransform* transform) const {
+    if(transform)*transform={};
     if(!valid_mod_id(block)||!valid_state(state)) return nullptr;
     auto exact=matchstates_.find(block);
     if(exact!=matchstates_.end()) {
@@ -321,11 +346,12 @@ const std::string* ModAssetCatalog::block_model_id(std::string_view block,std::s
             }
             return true;
         };
-        const std::string* result=nullptr;
+        const std::string* result=nullptr;std::string_view matched;
         for(const auto& v:exact->second)if(subset(v.first,state)) {
             if(result||v.second=="-")return nullptr;
-            result=&v.second;
+            result=&v.second;matched=v.first;
         }
+        if(result&&transform){auto b=matchtransforms_.find(block);if(b!=matchtransforms_.end()){auto v=b->second.find(matched);if(v!=b->second.end())*transform=v->second;}}
         return result;
     }
     auto b=blockstates_.find(block);
@@ -361,12 +387,12 @@ bool ModAssetCatalog::resolve_elements(std::string_view model,std::vector<Resolv
             if(m->elements.empty())return false;
             std::vector<ResolvedModElement> next;
             for(const auto& e:m->elements) {
-                ResolvedModElement dst{};dst.from=e.from;dst.to=e.to;bool any=false;
+                ResolvedModElement dst{};dst.from=e.from;dst.to=e.to;dst.precise_pos=e.precise_pos;dst.from_q4=e.from_q4;dst.to_q4=e.to_q4;dst.shade=e.shade;dst.rotation=e.rotation;bool any=false;
                 for(size_t i=0;i<6;++i) {
                     auto& f=e.faces[i];if(f.texture.empty())continue;
                     const auto* t=f.texture[0]=='#'?resolve_texture(model,std::string_view(f.texture).substr(1)):find_texture(f.texture);
                     if(!t)return false;
-                    dst.faces[i]={f.uv,t,f.cull};any=true;
+                    dst.faces[i]={f.uv,t,f.cull,f.rotation,f.precise_uv,f.uv_q4};any=true;
                 }
                 if(!any)return false;
                 next.push_back(dst);

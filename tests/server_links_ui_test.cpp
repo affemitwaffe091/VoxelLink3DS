@@ -1,0 +1,5 @@
+#include "server_links_ui.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace mc;
+int main(){ServerLinksUi ui;ServerLinks779 observed;observed.revision=1;observed.omitted=1;observed.entries={{0,"Ignored label","https://neutral.example/report"},{255,"Grüße","https://neutral.example/a"},{255,"Hidden","https://credential@neutral.example/"}};ui.sync(observed,10,true);size_t offset=0;auto view=ui.console(offset);assert(view.find("Fehler melden")!=view.npos&&view.find("Grüße")!=view.npos&&view.find("https://neutral.example/report")!=view.npos&&view.find("credential")==view.npos&&view.find("ausgelassen")!=view.npos);observed.revision=2;observed.entries={{255,"Long","https://neutral.example/"+std::string(1000,'x')}};ui.sync(observed,10,false);offset=100;view=ui.console(offset);assert(offset>0&&view.find("SERVER LINKS")!=view.npos);observed={};ui.sync(observed,11,false);offset=100;assert(ui.console(offset).find("No links received")!=view.npos&&offset==0);ui.clear();assert(!ui.connection&&ui.lines.empty());puts("Bounded server links inert display, actual HTTPS-only, custom/known labels, scroll and session clear PASS");}

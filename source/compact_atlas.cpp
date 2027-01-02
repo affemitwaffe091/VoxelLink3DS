@@ -3,7 +3,7 @@
 #include <cmath>
 namespace mc {
 TexturedVertex compact_to_float(CompactVertex c) noexcept{
- const float scale=c.pad==2?1.f/256.f:c.pad==1?1.f/16.f:1.f;
+ const auto units=compact_units(c);const float scale=units==2?1.f/256.f:units==1?1.f/16.f:1.f;
  return {float(c.x)*scale,float(c.y)*scale,float(c.z)*scale,c.r/255.f,c.g/255.f,c.b/255.f,c.a/255.f,c.u/32767.f,c.v/32767.f};
 }
 namespace {
@@ -46,7 +46,7 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
    return (std::uint32_t(k)<<24)|(std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
  };
  const bool biome_enabled=biomes&&kind;
- struct Out{CompactMesh* m;const TextureAtlas* a;std::size_t max;FaceTileResolver t;void* c;std::uint32_t fallback;AtlasTintResolver tint;void* tint_ctx;AtlasUVResolver uv_resolve;void* uv_ctx;} out{&result,&atlas,max,tile,tc,fallback,biome_enabled?nullptr:tint,tint_ctx,uv_resolve,uv_ctx};
+ struct Out{CompactMesh* m;const MeshSnapshot* snapshot;const TextureAtlas* a;std::size_t max;FaceTileResolver t;void* c;std::uint32_t fallback;AtlasTintResolver tint;void* tint_ctx;AtlasUVResolver uv_resolve;void* uv_ctx;} out{&result,&s,&atlas,max,tile,tc,fallback,biome_enabled?nullptr:tint,tint_ctx,uv_resolve,uv_ctx};
  auto emit=[](BlockState state,int axis,int dir,unsigned w,unsigned h,const MeshVertex* v,void* ctx){
    auto& o=*static_cast<Out*>(ctx);AtlasRect rect;auto id=o.t?o.t(state,axis,dir,o.c):state;
    if(!w||!h||(!o.a->find(id,rect)&&!o.a->find(o.fallback,rect)))return false;
@@ -55,10 +55,14 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
    const int pos[]={0,1,2,0,2,3},neg[]={0,2,1,0,3,2};auto* order=dir>0?pos:neg;
    auto c=o.tint?o.tint(state,axis,dir,o.tint_ctx):AtlasFaceTint{255,255,255};
    auto code=o.uv_resolve?o.uv_resolve(state,axis,dir,o.uv_ctx):std::uint8_t(0xe4);
-   for(int i=0;i<6;++i){auto a=v[i];auto k=(code>>(2*order[i]))&3u;d.push_back({std::int16_t(a.x),std::int16_t(a.y),std::int16_t(a.z),byte(a.r*(c[0]/255.f)),byte(a.g*(c[1]/255.f)),byte(a.b*(c[2]/255.f)),byte(a.a),uv(u[k]),uv(t[k]),0});}
+   int origin[3]={int(v[0].x),int(v[0].y),int(v[0].z)};
+   for(int i=1;i<6;++i){origin[0]=std::min(origin[0],int(v[i].x));origin[1]=std::min(origin[1],int(v[i].y));origin[2]=std::min(origin[2],int(v[i].z));}
+   if(dir>0)--origin[axis];
+   const auto pad=compact_pad(0,face_sky_loss(o.snapshot->light,origin[0],origin[1],origin[2],axis,dir));
+   for(int i=0;i<6;++i){auto a=v[i];auto k=(code>>(2*order[i]))&3u;d.push_back({std::int16_t(a.x),std::int16_t(a.y),std::int16_t(a.z),byte(a.r*(c[0]/255.f)),byte(a.g*(c[1]/255.f)),byte(a.b*(c[2]/255.f)),byte(a.a),uv(u[k]),uv(t[k]),pad});}
    return true;
  };
- result.stats=visit_snapshot_quads_local(s,max,resolve,&st,emit,&out,lod_merge,biome_enabled?+face_color:nullptr,&color);
+ result.stats=visit_snapshot_quads_local(s,max,resolve,&st,emit,&out,lod_merge,biome_enabled?+face_color:nullptr,&color,style!=nullptr);
  if(result.stats.complete&&geometry&&s.valid()){
    auto& d=result.vertices;
    const std::size_t normal_opaque=result.stats.opaque_vertices,normal_total=d.size();
@@ -72,7 +76,8 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
        if(!style)material.r=material.g=material.b=1;
        if(!material.visible)continue;
        if(elements->empty()||elements->size()>64){result.stats.complete=false;break;}
-       FluidSurface surface{};
+       FluidSurface surface{};WaterloggedSlabSurface slab{};AtlasGeometryElement fluid_overlay;uint16_t flow_tile=0;
+       std::array<std::array<float,2>,4> downhill{};bool has_downhill=false;
        if(!s.fluid_cells.empty()&&elements->size()==1){
          auto query=[](int x,int y,int z,void* ctx)->FluidCell{
            const auto& snap=*static_cast<const MeshSnapshot*>(ctx);
@@ -82,10 +87,20 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
          // Verified pure water/lava static asset only. Complex/waterlogged is held.
          auto cell=s.fluid_cells[border_offset(x,y,z)];
          if(cell.kind==FluidKind::water||cell.kind==FluidKind::lava)
-           surface=sample_fluid_surface(query,const_cast<MeshSnapshot*>(&s),x,y,z);
+           {surface=sample_fluid_surface(query,const_cast<MeshSnapshot*>(&s),x,y,z);flow_tile=cell.flow_tile;has_downhill=flow_tile&&fluid_downhill_uv(surface,downhill);}
+         else if((cell.kind==FluidKind::waterlogged_bottom_slab||cell.kind==FluidKind::waterlogged_top_slab)&&cell.overlay_tile){
+           slab=sample_waterlogged_slab(query,const_cast<MeshSnapshot*>(&s),x,y,z);
+           if(slab.supported){
+             fluid_overlay.precise_pos=true;fluid_overlay.from_q4={0,int16_t(slab.low),0};fluid_overlay.to_q4={256,int16_t(slab.high),256};
+             fluid_overlay.from={0,uint8_t(slab.low/16),0};fluid_overlay.to={16,uint8_t(slab.high/16),16};
+             for(auto& face:fluid_overlay.faces){face.tile=cell.overlay_tile;face.uv={0,0,16,16};face.alpha_override=2;face.tint_index=2;}
+           }
+         }
        }
 
-       for(const auto& e:*elements){
+       for(size_t element_index=0;element_index<elements->size()+(slab.supported?1u:0u);++element_index){
+         const bool slab_overlay=element_index==elements->size();
+         const auto& e=slab_overlay?fluid_overlay:(*elements)[element_index];
          const bool dynamic=surface.complete()&&e.precise_pos&&!e.overhang&&e.transformed.empty()&&
            e.from_q4[0]==0&&e.from_q4[1]==0&&e.from_q4[2]==0&&e.to_q4[0]==256&&e.to_q4[2]==256&&e.to_q4[1]>0&&e.to_q4[1]<=256;
          const int units=e.precise_pos?256:16;
@@ -98,6 +113,7 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
            const auto& face=e.faces[axis*2+(dir>0)];
            if(!face.tile)continue;
            if(dynamic&&!(surface.visible_faces&(1u<<(axis*2+(dir>0)))))continue;
+           if(slab_overlay&&!(slab.visible_faces&(1u<<(axis*2+(dir>0)))))continue;
            if(lo[(axis+1)%3]==hi[(axis+1)%3]||lo[(axis+2)%3]==hi[(axis+2)%3])continue;
            bool blended=material.blended||material.a<1.f||(face.alpha_override==255?(alpha&&alpha(face.tile,ac)==AtlasAlpha::blended):face.alpha_override==2);
            if(blended!=(pass==1))continue;
@@ -107,8 +123,11 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
              auto ns=style?style(n,sc):placeholder_style(n);
              if(ns.occludes||(face.self_cull&&n==state))continue;
            }
+           const bool flow_top=dynamic&&axis==1&&dir==1&&has_downhill;
+           const bool flow_side=dynamic&&axis!=1&&flow_tile;
+           const auto selected_tile=(flow_top||flow_side)?flow_tile:face.tile;
            AtlasRect rect;
-           if(!atlas.find(face.tile,rect)||*std::max_element(face.uv.begin(),face.uv.end())>16||!reserve_quad(d,max)){result.stats.complete=false;break;}
+           if(!atlas.find(selected_tile,rect)||*std::max_element(face.uv.begin(),face.uv.end())>16||!reserve_quad(d,max)){result.stats.complete=false;break;}
            int u=(axis+1)%3,v=(axis+2)%3;
            const int origin[]={x*units,y*units,z*units};
            int q[4][3]{};
@@ -131,10 +150,35 @@ CompactMesh build_compact_mesh(const MeshSnapshot& s,const TextureAtlas& atlas,s
            auto c=tint?tint(state,axis,dir,tint_ctx):AtlasFaceTint{255,255,255};
            if(face.tint_index==1)c={145,194,88};
            else if(face.tint_index==2)c={65,112,220};
-           if(biome_enabled){BiomeRGB actual;auto k=kind(state,axis,dir,face.tint_index,kind_ctx);if(biomes->color(s.light,x,y,z,k,actual))c=actual;}
-           for(int i=0;i<6;++i){auto k=order[i];auto* p=q[k];d.push_back({
+           if(biome_enabled){BiomeRGB actual;auto k=slab_overlay?BiomeTintKind::water:kind(state,axis,dir,face.tint_index,kind_ctx);if(biomes->color(s.light,x,y,z,k,actual))c=actual;}
+           const auto pad=compact_pad(e.precise_pos?2:1,face_sky_loss(s.light,x,y,z,axis,dir));
+           // Partial models only use conservative corner occlusion at known
+           // untransformed outer block corners, not internal/rotated/fluid
+           // geometry. Full canonical cubes take the cached fast path above.
+           float ao[4]={1,1,1,1};
+           if(style&&e.shade&&!blended&&!dynamic&&!slab_overlay&&e.transformed.empty()&&face.cull&&s.light.valid()&&(dir<0?lo[axis]==0:hi[axis]==units)){
+             auto occluded=[&](int a,int b){
+               int n[]={x,y,z};n[axis]+=dir;n[u]+=a;n[v]+=b;
+               if(s.fluid_cells.empty()&&(n[0]<0||n[0]>15||n[1]<0||n[1]>15||n[2]<0||n[2]>15))return false;
+               const auto idx=border_offset(n[0],n[1],n[2]);
+               return (s.light.cells[idx]&768)==768&&style(s.states[idx],sc).occludes;
+             };
+             for(unsigned k=0;k<4;++k){
+               if((q[k][u]!=0&&q[k][u]!=units)||(q[k][v]!=0&&q[k][v]!=units))continue;
+               const int a=q[k][u]==0?-1:1,b=q[k][v]==0?-1:1;
+               ao[k]=corner_ambient_shade(occluded(a,0),occluded(0,b),occluded(a,b));
+             }
+           }
+           for(int i=0;i<6;++i){auto k=order[i];auto* p=q[k];
+             float fu=us[(face.uv_corners>>(2*k))&3u],fv=vs[(face.uv_corners>>(2*k))&3u];
+             if(flow_top){const unsigned corner=p[2]==0?(p[0]==0?0:1):(p[0]==0?3:2);fu=rect.u0+(rect.u1-rect.u0)*downhill[corner][0];fv=1.f-(rect.v0+(rect.v1-rect.v0)*downhill[corner][1]);}
+             else if(flow_side){
+               const auto key=(face.uv_corners>>(2*k))&3u;fu=(key==1||key==2)?rect.u1:rect.u0;
+               fv=1.f-(rect.v0+(rect.v1-rect.v0)*(1.f-p[1]/256.f));
+             }
+             d.push_back({
              std::int16_t(origin[0]+p[0]),std::int16_t(origin[1]+p[1]),std::int16_t(origin[2]+p[2]),
-             byte(material.r*shade*(c[0]/255.f)),byte(material.g*shade*(c[1]/255.f)),byte(material.b*shade*(c[2]/255.f)),byte(material.a),uv(us[(face.uv_corners>>(2*k))&3u]),uv(vs[(face.uv_corners>>(2*k))&3u]),std::int16_t(e.precise_pos?2:1)});}
+             byte(material.r*shade*ao[k]*(c[0]/255.f)),byte(material.g*shade*ao[k]*(c[1]/255.f)),byte(material.b*shade*ao[k]*(c[2]/255.f)),byte(material.a),uv(fu),uv(fv),pad});}
            ++result.stats.faces;++result.stats.quads;
          }
        }

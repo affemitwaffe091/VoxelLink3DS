@@ -14,6 +14,12 @@ struct BlockStyle {
 };
 // Resolvers must be deterministic and immutable throughout one mesh build.
 using BlockStyleResolver = BlockStyle (*)(BlockState,void*);
+// Independent conservative corner factor; two side occluders saturate
+// regardless of diagonal. Unknown samples are provided as unoccluded.
+constexpr float corner_ambient_shade(bool a,bool b,bool corner)noexcept{
+ return 1.f-.12f*(a&&b?3:int(a)+int(b)+int(corner));
+}
+
 BlockStyle placeholder_style(BlockState id,void* context=nullptr) noexcept;
 struct Mesh {
     std::vector<MeshVertex> vertices;
@@ -49,7 +55,7 @@ MeshStats visit_snapshot_quads(const MeshSnapshot& snapshot,std::size_t max_vert
 // per section after subtracting camera origin in double precision.
 MeshStats visit_snapshot_quads_local(const MeshSnapshot& snapshot,std::size_t max_vertices,
     BlockStyleResolver resolve,void* style_context,MeshQuadVisitor visitor,void* visitor_context,unsigned merge_cap=16,
-    std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*)=nullptr,void* color_context=nullptr);
+    std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*)=nullptr,void* color_context=nullptr,bool ambient_occlusion=false);
 // Stateless per-section meshing; caller supplies stable world during generation.
 // Missing sections are treated as air and require neighbor remesh on arrival.
 // Actual axis-aligned cube face culling/greedy rectangles. Atlas/custom models

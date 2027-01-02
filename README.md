@@ -1,26 +1,52 @@
 # VoxelLink3DS
 
-Independent native C++ research client for the New Nintendo 3DS targeting Minecraft Java Edition 26.4.1 (protocol 779). Not affiliated with Mojang or Microsoft.
+Independent native C++ Minecraft Java-compatible client and launcher for **New Nintendo 3DS**. Not an official Minecraft product, not a JVM/Android launcher, and not a distribution of Minecraft's original assets. MIT-licensed independent code.
 
-## Development status
+## v89 development snapshot
 
-This is an experimental client, not a fully compatible Minecraft replacement. Native 400×240 PICA200 rendering, bounded paletted chunk storage, geometry LOD, gameplay controls, inventory, and versioned protocol handling are implemented. Private licensed testing has demonstrated genuine Vanilla local server chunk streaming, movement, block interactions, item pickup, ordinary chest interaction, bounded crafting, per-block biome data, dimension transitions, neutral sign/banner metadata, and survival mining and respawn. These are bounded implementation witnesses, not full Vanilla compatibility. They were obtained through separate private QA; no private admission mechanism is included here. Public multiplayer login, arbitrary Java mod execution, exact model/lighting parity, and a guaranteed frame-rate target remain unqualified. Microsoft device authorization has an experimental provider; game-service access requires applicable official authorization and is disabled by default.
+This source builds the v89 candidate. Its package and focused host tests passed. The latest emulator installation tested before this snapshot was v87. Physical New 3DS testing of v89 is pending.
 
-No proprietary Minecraft game code, assets, generated owner metadata, account tokens or server software are included. Original neutral diagnostic artwork is provided. If you have legitimate local resources and permission to use them, the independent local projector accepts an authorized matching resource archive and a matching state report. It does not download assets. See the tool's help for input formats and documentation under docs/. Generated bundles are for local use, not redistribution.
+Fabric profiles support preparation and archive inspection. Minecraft 1.21.1 (protocol 767) and authenticated Fabric gameplay remain experimental and disabled for ordinary connections. Downloading a mod does not enable its Java code.
 
-## Build
+## Current development state
 
-Install the official devkitPro ARM toolchain with libctru, Citro3D, zlib, picasso, bin2s, smdhtool and 3dsxtool. CIA builds also require makerom and bannertool. Ensure the tools are on PATH or pass their absolute paths as Make variables.
+The native overhaul implements ordinary Microsoft-account multiplayer, version-specific Java networking, PICA200 world and entity rendering, touchscreen/controller gameplay, inventory and workstation interactions, native resource projection, per-instance launcher settings and package management. The ordinary client supports **26.4 (protocol 778)** and **26.4.1 (protocol 779)**; both were admitted by genuine owner-controlled official Vanilla servers with online mode and secure profiles enabled. The older 26.3/777 and 1.21.11/774 adapters are partial transport/registry implementations and are not enabled for ordinary gameplay.
+
+Actual integrated emulator qualification includes server-confirmed survival crafting, inventory/storage, hopper, grindstone, stonecutter, loom, smithing, creative/flight, combat, signed Unicode chat, normal disconnect/recovery and real resource acquisition. Exact resource and presentation coverage, approximations and remaining functionality are tracked separately. This does **not** establish completion of all Vanilla features, arbitrary Java mod execution, unrestricted public-server compatibility, or current physical-hardware qualification.
+
+- [Launcher acceptance and deliberate limits](docs/LAUNCHER-OVERHAUL-MATRIX.md)
+- [Integrated functional evidence and exact immutable builds](docs/OVERHAUL-FUNCTIONAL.md)
+- [Native resource coverage and generation history](docs/RESOURCE-OVERHAUL-MATRIX.md)
+- [Protocol adapters and qualification](docs/PROTOCOL-OVERHAUL.md)
+- [Amethyst functional reference and historical milestones](docs/AMETHYST-PARITY.md)
+- [Licensing and account privacy](docs/LICENSE-STATUS.md), [local privacy](docs/ACCOUNT-LOCAL-PRIVACY.md)
+
+## Build and installation
+
+Only the **178 MiB** New3DS application mode is maintained; the 124 MiB historical research checkpoints are not alternate supported builds. The native upper game screen is 400×240. The application uses ordinary platform services, not a modified system driver or a gameplay relay.
+
+Install devkitPro/devkitARM, libctru, Citro3D and compatible 3DS portlibs (libcurl, mbedTLS, zlib, minizip, Jansson, Lua 5.1, libogg and Tremor/vorbisidec). Put makerom and bannertool on PATH or set the MAKEROM and BANNERTOOL Makefile variables. The Microsoft application ID is a public client identifier. Forks should use their own approved registration.
 
 ```sh
-make -j2 cia
-make host-test
+make -j1 cia
+python3 tools/verify-cia.py voxellink3ds.cia
+python3 tools/check-ordinary-abi.py voxellink3ds.elf packaging/app.rsf
 ```
 
-For extra synthetic geometry, protocol and gameplay regression coverage run applicable tools/check-m*-host.sh scripts. No live account or external server requests are needed for these local synthetic tests.
+This produces a CIA and 3DSX. Ordinary CIA title `000400000a3e7d00` is the primary target; a generic 3DSX launch environment may not grant the required application memory. Install the CIA through the normal title installer and launch from HOME Menu. The 178 MiB transition can temporarily restart the system/remote connection; allow it to settle and verify current HOME/application state before further input.
 
-Ordinary candidate v20 (TMD 1028, RemasterVersion 20) is New3DS 178 MiB application mode only, provisional title ID 000400000a3e7d00. Verify the CIA before installation. This application memory mode may trigger a soft reboot on open/close; preserve save data and allow the device to recover normally. Do not use a remote title launch mechanism. Private hardware testing has additionally demonstrated item pickup, ordinary chest interactions in both directions, and movement in the Nether. Full physical return-to-Overworld qualification remains separate; the full roundtrip was verified on host. This source snapshot is not itself a packaged release.
+Use the account panel to personally complete the official Microsoft authorization flow, choose an instance and supported resource version, then select **Resources → Install / Repair**. The app verifies the authorized official metadata and client resource archive, generates private native catalogs on the user's own SD card, and never requires bundled proprietary textures, models, audio or user credentials. Nonmusical effects are separate optional verified acquisitions. Local archive/pack and native extension activation is explicit; downloaded Java mod archives are not executed.
 
-## License
+## Functional verification
 
-MIT for independently authored project code (see LICENSE). Preserve applicable dependency notices and requirements for separately distributed binaries. Historical technical notes document reference provenance and earlier limitations; they are not a guarantee of current compatibility. This snapshot includes no private test artifacts or proprietary resources.
+```sh
+make host-test
+tools/check-launcher-acceptance-focused.sh
+tools/check-network-overhaul.sh
+tests/run_overhaul_gameplay_domain.sh
+tools/check-rendering-overhaul-host.sh
+tools/check-native-resource-extended.sh
+tools/check-native-mod-data.sh
+```
+
+Host tests include neutral independent fixtures; optional owner-provided resource paths exercise exact private generated data without publishing it. Ordinary authenticated Azahar and official server results are identified separately in the evidence documents. The current development artifacts and private resource files are not public releases.

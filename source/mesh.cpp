@@ -14,7 +14,7 @@ BlockStyle placeholder_style(BlockState id,void*) noexcept {
     return {0.25f+float(h&255u)/510.f,0.25f+float((h>>8)&255u)/510.f,0.25f+float((h>>16)&255u)/510.f,1,true,true,true};
 }
 
-struct Cell { BlockState state=0; BlockStyle style{}; bool show=false; std::uint8_t light_key=0; std::uint32_t color_key=0xffffff; };
+struct Cell { BlockState state=0; BlockStyle style{}; bool show=false; std::uint16_t light_key=0; std::uint32_t color_key=0xffffff; };
 static bool same(const Cell& a,const Cell& b) {
     return a.show&&b.show&&a.state==b.state&&a.style.merge&&b.style.merge&&a.light_key==b.light_key&&a.color_key==b.color_key;
 }
@@ -64,7 +64,7 @@ MeshSnapshot capture_section_mesh(const World& world,SectionPos pos,const WorldL
     return snapshot;
 }
 static MeshStats visit_quads(const MeshSnapshot& snapshot,std::size_t max_vertices,BlockStyleResolver resolve,void* context,MeshQuadVisitor visitor,void* visitor_context,bool local,unsigned merge_cap=16,
-    std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*)=nullptr,void* color_context=nullptr) {
+    std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*)=nullptr,void* color_context=nullptr,bool ambient_occlusion=false) {
     MeshStats mesh;merge_cap=std::max(1u,std::min(16u,merge_cap));
     if(!resolve||!visitor||!snapshot.valid()) return mesh;
     // Immutable input, compact fixed scratch. Resolve styles before hot loops.
@@ -98,12 +98,12 @@ static MeshStats visit_quads(const MeshSnapshot& snapshot,std::size_t max_vertic
             bool show=own.style.visible&&(((own.style.a<1.f)||own.style.blended)==(pass==1))&&
                !neighbor.style.occludes&&!(neighbor.style.visible&&neighbor.state==own.state);
             // Merge only matching actual known/unknown light levels. The
-            // source curve is a function of max(sky,block), so equal key
-            // means exact same adjacent-face shade for this direction.
-            std::uint8_t light_key=0;
+            // Equal packed channels preserve the same daytime shade and
+            // independently observed sky contribution for this direction.
+            std::uint16_t light_key=0;
             if(show&&snapshot.light.valid()){
                 const auto light=snapshot.light.cells[offset(p[0],p[1],p[2])];
-                if((light&768u)==768u)light_key=std::uint8_t(1u+std::max<unsigned>(light&15u,(light>>4)&15u));
+                if((light&768u)==768u)light_key=light;
             }
             p[axis]-=dir;
             const auto color_key=show&&face_color?face_color(own.state,p[0],p[1],p[2],axis,dir,color_context):0xffffffu;
@@ -142,11 +142,28 @@ static MeshStats visit_quads(const MeshSnapshot& snapshot,std::size_t max_vertic
             }
             const int positive[]={0,1,2,0,2,3},negative[]={0,2,1,0,3,2};
             auto* order=dir>0?positive:negative;
+            // Classic inexpensive corner occlusion on single cube faces.
+            // Unknown light or unobserved diagonal-border states fail open.
+            // Distant merged rectangles use their existing uniform shade.
+            float corner_shade[4]={shade,shade,shade,shade};
+            if(ambient_occlusion&&snapshot.light.valid()&&width==1&&height==1&&key.style.occludes){
+                auto occluded=[&](int a,int b){
+                    int q[3]{};q[axis]=slice+dir;q[u]=i+a;q[v]=j+b;
+                    if(snapshot.fluid_cells.empty()&&(q[0]<0||q[0]>15||q[1]<0||q[1]>15||q[2]<0||q[2]>15))return false;
+                    const auto idx=offset(q[0],q[1],q[2]);
+                    return (snapshot.light.cells[idx]&768)==768&&samples[idx].style.occludes;
+                };
+                for(int k=0;k<4;++k){
+                    const int a=(k==1||k==2)?1:-1,b=k>=2?1:-1;
+                    const bool sa=occluded(a,0),sb=occluded(0,b),diagonal=occluded(a,b);
+                    corner_shade[k]*=corner_ambient_shade(sa,sb,diagonal);
+                }
+            }
             MeshVertex vertices[6];
             for(int k=0;k<6;++k){
-                auto* q=p[order[k]];
+                auto* q=p[order[k]];const float lit=corner_shade[order[k]];
                 vertices[k]={float(origin[0]+q[0]),float(origin[1]+q[1]),float(origin[2]+q[2]),
-                    key.style.r*shade*((key.color_key>>16&255u)/255.f),key.style.g*shade*((key.color_key>>8&255u)/255.f),key.style.b*shade*((key.color_key&255u)/255.f),key.style.a};
+                    key.style.r*lit*((key.color_key>>16&255u)/255.f),key.style.g*lit*((key.color_key>>8&255u)/255.f),key.style.b*lit*((key.color_key&255u)/255.f),key.style.a};
             }
             if(!visitor(key.state,axis,dir,static_cast<unsigned>(width),static_cast<unsigned>(height),vertices,visitor_context)){
                 mesh.complete=false;mesh.opaque_vertices=0;return mesh;
@@ -162,7 +179,7 @@ static MeshStats visit_quads(const MeshSnapshot& snapshot,std::size_t max_vertic
     return mesh;
 }
 MeshStats visit_snapshot_quads(const MeshSnapshot& s,std::size_t n,BlockStyleResolver r,void* c,MeshQuadVisitor v,void* u){return visit_quads(s,n,r,c,v,u,false);}
-MeshStats visit_snapshot_quads_local(const MeshSnapshot& s,std::size_t n,BlockStyleResolver r,void* c,MeshQuadVisitor v,void* u,unsigned merge_cap,std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*),void* color_context){return visit_quads(s,n,r,c,v,u,true,merge_cap,face_color,color_context);}
+MeshStats visit_snapshot_quads_local(const MeshSnapshot& s,std::size_t n,BlockStyleResolver r,void* c,MeshQuadVisitor v,void* u,unsigned merge_cap,std::uint32_t (*face_color)(BlockState,int,int,int,int,int,void*),void* color_context,bool ambient_occlusion){return visit_quads(s,n,r,c,v,u,true,merge_cap,face_color,color_context,ambient_occlusion);}
 Mesh build_snapshot_mesh(const MeshSnapshot& snapshot,std::size_t max_vertices,BlockStyleResolver resolve,void* context) {
     Mesh mesh;
     struct Output {std::vector<MeshVertex>* vertices;std::size_t cap;} out{&mesh.vertices,max_vertices};

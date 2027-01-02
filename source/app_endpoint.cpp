@@ -23,7 +23,7 @@ bool parse_endpoint(const std::string& input,Endpoint& out){
         port=0;for(char c:text){if(c<'0'||c>'9')return false;port=port*10+unsigned(c-'0');}
         if(!port||port>65535)return false;
     }
-    out={host,static_cast<uint16_t>(port)};return true;
+    out={host,static_cast<uint16_t>(port),colon!=std::string::npos};return true;
 }
 bool parse_fixture_endpoint(const std::string& raw,Endpoint& out){
     if(raw.empty()||raw.size()>260)return false;

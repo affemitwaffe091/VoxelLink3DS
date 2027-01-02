@@ -1,0 +1,5 @@
+#include "pack_sound_definitions.hpp"
+#include <cassert>
+#include <fstream>
+#include <cstdio>
+int main(int argc,char** argv){assert(argc==2);std::string r=argv[1];mc::LocalResourcePack low,high,bad;std::ifstream a(r+"/low.zip",std::ios::binary),b(r+"/high.zip",std::ios::binary),c(r+"/bad.zip",std::ios::binary);assert(low.load(a,"",true)&&high.load(b,"",true)&&bad.load(c,"",true));mc::LocalEffectPlan plan;assert(mc::plan_local_effect_definitions({&low,&high},plan));assert(plan.replacements.at("minecraft:entity.allay.hurt")=="assets/minecraft/sounds/mob/allay/custom.ogg");assert(plan.unavailable.count("minecraft:block.stone.step")&&plan.unavailable.count("minecraft:block.wood.step"));assert(plan.unsupported>=3&&!plan.replacements.count("minecraft:music.game"));assert(!mc::plan_local_effect_definitions({&bad},plan)&&plan.replacements.count("minecraft:entity.allay.hurt"));puts("Known nonmusical direct replace, highest lower-stack sample lookup, weighted/append/musical refusal, malformed transactional plan PASS");}

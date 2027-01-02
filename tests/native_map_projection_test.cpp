@@ -1,0 +1,8 @@
+#include "native_map_projection.hpp"
+#include "map_art_catalog.hpp"
+#include <cassert>
+#include <sstream>
+#include <fstream>
+#include <cstdio>
+static bool load(const std::vector<uint8_t>& v,mc::MapArtCatalog& c){std::istringstream s(std::string(v.begin(),v.end()),std::ios::binary);return c.load(s,779);}
+int main(int argc,char** argv){assert(argc==3);mc::NativeAssetArchive arc;mc::ResourceProgress p;assert(arc.open_verified(argv[1],779,p));std::vector<uint8_t> v,a;mc::NativeMapReport r;assert(mc::project_native_map_art(arc,779,p,v,r)&&r.decorations==40&&r.backgrounds==2&&!r.resampled);mc::MapArtCatalog c;assert(load(v,c)&&c.count()==40&&c.background()->width==64&&c.background(true)->width==128);auto* banner=c.decoration_type("minecraft:banner_black");assert(banner&&banner==c.decoration("minecraft:black_banner")&&banner->width==8&&banner==c.decoration_type_id(25)&&mc::canonical_map_decoration_asset_779(25)=="black_banner"&&mc::canonical_map_decoration_name_779(25)=="banner_black");assert(c.decoration_type("minecraft:mansion")==c.decoration("minecraft:woodland_mansion")&&!c.decoration_type("test:banner_black")&&!c.decoration("minecraft:no_such_asset"));auto base=banner->rgba;mc::LocalResourcePack pack;std::ifstream zip(argv[2],std::ios::binary);assert(pack.load(zip,"",true)&&arc.set_resource_layers({&pack}));assert(mc::project_native_map_art(arc,779,p,a,r)&&r.resampled==1&&load(a,c));banner=c.decoration_type("minecraft:banner_black");assert(banner&&banner->rgba!=base&&banner->rgba[0]==19&&banner->rgba[1]==180);a.push_back(1);assert(!load(a,c)&&c.count()==40);printf("40 exact map decoration registry/asset bindings, 2 original backgrounds (%llu bytes), local resampled replacement PASS\n",(unsigned long long)r.bytes);}

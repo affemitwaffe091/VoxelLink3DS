@@ -1,0 +1,17 @@
+package voxellink.reference;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import io.netty.buffer.Unpooled;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+
+/** Actual matching official codec output, not synthetic bytes or user traffic. */
+final class RecipeWireWitness {
+    static void initialize(){String output=System.getProperty("voxellink.facts.output");if(output==null)return;ServerLifecycleEvents.SERVER_STARTED.register(server->{try{
+        Object manager=VoxelFixture.call(server,"RECIPE_MANAGER");Collection<?> recipes=(Collection<?>)VoxelFixture.call(manager,"ALL_RECIPES");if(recipes.size()>4096)throw new IllegalStateException("recipe count");
+        Object packet=VoxelFixture.make(VoxelFixture.c("RECIPES_PACKET"),new Class<?>[]{Collection.class},recipes);
+        Object access=VoxelFixture.call(server,"REGISTRY_ACCESS");@REGISTRY_BUF@ buf=new @REGISTRY_BUF@(Unpooled.buffer(),(@REGISTRY_ACCESS_CLASS@)access);
+        byte[] bytes;try{Object codec=VoxelFixture.field(VoxelFixture.c("RECIPES_PACKET"),"RECIPES_CODEC");@STREAM_CODEC@ raw=(@STREAM_CODEC@)codec;raw.encode(buf,packet);int n=buf.readableBytes();if(n<=0||n>8*1024*1024)throw new IllegalStateException("recipe wire cap");bytes=new byte[n];buf.readBytes(bytes);}finally{buf.release();}
+        Path dest=Path.of(output).resolveSibling("runtime-recipes-767.bin"),stage=dest.resolveSibling(dest.getFileName()+".part");if(Files.exists(dest))throw new IllegalStateException("witness already exists");Files.write(stage,bytes,StandardOpenOption.CREATE_NEW);Files.move(stage,dest,StandardCopyOption.ATOMIC_MOVE);System.out.println("VOXELLINK_RECIPE_WIRE "+recipes.size()+" "+bytes.length+" "+HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+    }catch(Exception e){throw new RuntimeException("Official recipe wire witness failed",e);}});}
+}

@@ -1,4 +1,21 @@
-# Authentication — first native lifecycle checkpoint (2026-12-29)
+# Authentication
+
+## Installed CIA from v37
+
+The account screen displays the device code until it expires or the panel
+closes. Completing sign-in requests offline access and remembers one account.
+Only the refresh token and confirmed UTC offset are saved in the installed
+title’s private save archive. The console protects this archive at rest.
+Privileged homebrew and save exports can still access account data. Keep
+backups private. There is no loose file fallback or 3DSX persistence.
+
+Startup rechecks the clock and CA bundle before renewing through Microsoft.
+The client checks Xbox, Java ownership, profile and certificate again.
+A temporary failure keeps the saved login for retry. An expired or revoked
+grant clears it. Use X on Account to remove local access before switching
+accounts. Closing the application leaves the saved login intact.
+
+## Historical first native lifecycle checkpoint (2026-12-29)
 
 ## What is implemented
 
@@ -93,7 +110,7 @@ initialization and appropriate socket service, and they use peer/hostname
 verification, a TLS 1.2 minimum, fixed HTTPS protocol, no redirect/proxy,
 bounded response, timeout and no response retention. A missing trust bundle
 is a failure, never an insecure fallback. Review libcurl and TLS library
-license obligations/security updates before distribution. the development host's
+license obligations/security updates before distribution. DroidDeck's
 installed ARM portlibs exports curl 8.4.0 with mbedTLS, zlib and libctru, and
 its optional source compiles; physical TLS compatibility and current CA bundle
 are not yet qualified. Host fixture compiled against installed curl 8.18.0.
@@ -119,12 +136,12 @@ ephemeral certificates and binds only loopback, checks success, untrusted
 peer, trusted wrong hostname, redirect refusal, non-JSON and oversized body.
 The local fixture variant is rejected at compile time on 3DS.
 
-Verified on the development host: strict C++17/UBSan lifecycle suite, default unavailable
+Verified on DroidDeck: strict C++17/UBSan lifecycle suite, default unavailable
 transport, six live loopback HTTPS checks, devkitARM ARM EABI5 auth and optional
 TLS source objects. These are host observations and compile evidence only;
 no console, real account or public identity endpoint request in these tests.
 The SDK and curl library are dependencies, not copied source; project code
-authored independently ; project source is MIT-licensed.
+authored independently and no final project license chosen in this lane.
 
 ## Synthetic wire and protocol-digest follow-up
 
@@ -167,7 +184,7 @@ Verified: all existing host/loopback tests pass, identity-only flow and new host
 ## Microsoft-only provider implementation
 
 Owner provided the dedicated public Application (client) ID; retained only in
-ignored local configuration header, not source history or docs. The
+ignored private build/auth/ms-owned-config.h, not source history or docs. The
 optional `MicrosoftIdentityTransport` is a real HTTPS implementation of the
 official Microsoft personal-account device authorization grant, restricted to
 identity-only and the minimal OpenID scope. It will not issue any Xbox,

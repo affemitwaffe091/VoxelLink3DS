@@ -12,8 +12,10 @@ int main(){
     auto drop=entity_proxy("minecraft:item",item);assert(drop.width==.25f&&drop.height==.25f&&!drop.articulated);
     assert(proxy_contains_camera(drop,{2,4.14,6}));assert(!proxy_contains_camera(drop,{2,5.62,6}));
     assert(proxy_contains_camera(drop,{2.16,4.2,6}));assert(!proxy_contains_camera(drop,{2.17,4.2,6}));
-    auto zombie=entity_proxy("minecraft:zombie",item);assert(zombie.articulated&&zombie.height==1.8f);
+    auto zombie=entity_proxy("minecraft:zombie",item);assert(zombie.articulated&&std::abs(zombie.height-1.95f)<.001f);
     assert(proxy_contains_camera(zombie,{2,5.62,6}));assert(!proxy_contains_camera(zombie,{2,6,6}));
+    auto cow=entity_proxy("minecraft:cow",item);assert(std::abs(cow.width-.9f)<.001f&&std::abs(cow.height-1.4f)<.001f&&!cow.articulated);
+    assert(entity_proxy("minecraft:ender_dragon",item).width>5.);
     assert(!entity_proxy("malicious:zombie",item).articulated);assert(!entity_proxy("minecraft:item_extra",item).articulated);
     std::array<EntityModelInput,96> in{};std::array<EntityPart,256> out{};
     in[0]={{2,0,0},.6f,1.8f,0,1,0x44aaccff,1,true,true};

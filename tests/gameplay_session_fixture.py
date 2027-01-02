@@ -118,6 +118,9 @@ def main_peer(c,threshold,join):
     expect(18,bytes([5,2,0,0,0,0,1,0,0,0,1,2,5,0,0]))
     expect(18,bytes([5,2,0,36,0,0,1,0,36,1,2,5,0,0,0]))
     send(21,vi(5)+vi(3)+struct.pack('>h',36)+slot(2,5));send(99,slot(0,0))
+    expect(18,bytes([5,3,0,36,0,1,2,0,0,1,2,5,0,0,0,36,0,0]))
+    expect(18,bytes([5,3,0,0,1,2,2,0,0,0,0,37,1,2,5,0,0,0]))
+    send(21,vi(5)+vi(4)+struct.pack('>h',37)+slot(2,5))
     expect(19,vi(5))
     # Server-owned ordinary system chat; no outbound unsigned chat.
     send(125,b'\x08'+struct.pack('>H',15)+b'Fixture success'+b'\0')

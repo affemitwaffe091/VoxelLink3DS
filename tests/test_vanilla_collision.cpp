@@ -18,6 +18,14 @@ int main(int argc,char**argv){
     assert(!coll.classify(1,false).loaded&&!coll.classify(1,false).solid);
     assert(!coll.load(b.data(),b.size()-1,779,hash)&&coll.count()==1);
     assert(!coll.load(b.data(),b.size(),778,hash));
+    auto idx=b;idx[3]='2';idx[11]=3;idx.insert(idx.begin()+44,{0,0,0,1,0,0,0,1,0,1});
+    assert(coll.load(idx.data(),idx.size(),779,hash)&&coll.count()==2);
+    assert(coll.collision(2,boxes,8)==1&&boxes[0].max_y==.5);
+    assert(!coll.classify(0).selectable&&coll.classify(0).solid);
+    auto bad=idx;bad[49]=2;assert(!coll.load(bad.data(),bad.size(),779,hash)&&coll.count()==2);
+    bad=idx;bad[57]=2;assert(!coll.load(bad.data(),bad.size(),779,hash)&&coll.count()==2);
+    assert(!coll.load(idx.data(),idx.size()-1,779,hash)&&coll.count()==2);
+    assert(coll.load(b.data(),b.size(),779,hash)&&coll.count()==1&&!coll.classify(2).selectable);
     std::puts("PASS bounds, distinct shapes and conservative unknown");
     if(argc==3){
         std::string hex=argv[2];assert(hex.size()==64);std::array<uint8_t,32> expected{};
@@ -31,6 +39,26 @@ int main(int argc,char**argv){
         assert(coll.classify(7308).climbable&&coll.classify(7308).selectable);
         assert(coll.classify(89).water_height>.8f&&!coll.classify(89).solid);
         assert(coll.classify(8597).slipperiness>.9f);
+        if(hex=="b5f8f0b0174f278d271917f2dac3fe8fccf247d02024999d34fc0e2712f79d95"||hex=="b9166d9aba1d327516d3a3e93c09fa50378de44e8e9d8ba93080054ffacdb5ab"){
+            assert(coll.classify(105).lava_height>.8f&&!coll.classify(105).solid);
+            assert(coll.classify(112).lava_height<.2f&&!coll.classify(112).solid);
+            assert(coll.classify(19480).bubble==-1&&coll.classify(19481).bubble==1);
+            assert(coll.classify(9081).motion_factor==.4f&&coll.classify(26002).jump_factor==.5f);
+            assert(coll.classify(14792).bounce&&coll.classify(2362).stuck_xz==.25f&&coll.classify(25127).stuck_y==.75f);
+            assert(coll.classify(24892).climbable&&coll.classify(25163).climbable);
+            std::puts("PASS exact official lava height, bubble currents, surface speed/jump, web/berry, slime and climb metadata");
+        }
+        if(real[3]=='2'){
+            assert(coll.count()==37570&&coll.storage_bytes()<180000);
+            assert(coll.classify(13493).selectable&&coll.collision(13493,boxes,16)==13&&coll.selection(13493,boxes,16)==13);
+            assert(coll.classify(24958).selectable&&coll.collision(24958,boxes,16)==7);
+            assert(!coll.classify(37840).selectable&&coll.classify(37840).solid);
+            assert(coll.classify(17674).selectable&&coll.selection(17674,boxes,16)==1&&boxes[0].max_y==1);
+            assert(coll.classify(24894).dynamic_collision==1&&coll.classify(24894).scaffold_bottom_support&&coll.classify(24894).water_height>.8f);
+            assert(coll.classify(24895).water_height==0&&coll.selection(24894,boxes,16)==8&&coll.selection(24908,boxes,16)==7);
+            assert(coll.classify(32595).dynamic_collision==2&&coll.classify(32595).selectable&&coll.selection(32595,boxes,16)==1);
+            std::puts("PASS VCS2 broad exact hopper/grindstone, unknown fail closed and bounded deduplicated storage");
+        }
         if(coll.count()>1110){assert(coll.collision(11607,boxes,16)==15);assert(coll.selection(11607,boxes,16)==15);assert(coll.classify(12800).selectable);}
         std::printf("PASS actual local reviewed %zu states, storage %zu B, slab/fence/ladder/water/ice\n",coll.count(),coll.storage_bytes());
     }

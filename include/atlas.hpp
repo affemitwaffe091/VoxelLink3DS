@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,11 +12,17 @@ struct AtlasRect {
 // Bounded CPU-side RGBA8 row-major atlas. PICA texture upload/layout and
 // shader UV origin conversion belong to the renderer. Gutter copies edges
 // rather than mixing adjacent tiles; no asset ownership assumptions.
+struct AtlasAppendTile16 {uint32_t id=0;std::array<uint8_t,1024> rgba{};};
 class TextureAtlas {
 public:
     bool initialize(unsigned side=256,unsigned tile=16);
     bool insert(std::uint32_t id,const std::uint8_t* rgba,std::size_t bytes);
     bool find(std::uint32_t id,AtlasRect& rect) const noexcept;
+    // Fenced private 16x16 append. Validate every staged ID and capacity
+    // before modifying the existing atlas; no duplicate full atlas copy.
+    bool append16(const std::vector<AtlasAppendTile16>&);
+    // Owner-only 16x16 slot update, same ID/UV/layout and replicated gutter.
+    bool replace16(uint32_t id,const uint8_t* rgba,size_t bytes);
     unsigned side() const noexcept {return side_;}
     unsigned tile_size() const noexcept {return tile_;}
     std::size_t capacity() const noexcept {return std::size_t(grid_)*grid_;}

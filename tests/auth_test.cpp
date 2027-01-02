@@ -37,6 +37,7 @@ AuthReply profile() {
 }
 struct FakeTransport final : AuthTransport {
     bool allow = true;
+    bool saved=false;bool has_saved_account()const override{return saved;}
     std::deque<std::pair<AuthStep, AuthReply>> queue;
     std::vector<AuthStep> calls;
     unsigned discards = 0;
@@ -87,6 +88,13 @@ void ready(AuthFlow& flow, FakeTransport& t, uint64_t base = 100, bool refresh =
 } // namespace
 
 int main() {
+    {
+        FakeTransport t; AuthFlow f(t); t.saved=true;
+        t.push(AuthStep::microsoft_refresh,success());t.after_microsoft();
+        assert(f.begin(configuration(true),100,true)&&f.status()==AuthStatus::refreshing);
+        for(unsigned i=0;i<6;++i)f.tick(100);
+        assert(f.profile()&&t.queue.empty()&&!f.prompt());
+    }
     { // Production remains disabled; no requests with no config or consent.
         UnavailableAuthTransport t;
         AuthFlow f(t);

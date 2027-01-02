@@ -12,7 +12,7 @@ int main(int argc,char**argv){
     GridCraftRules rules;assert(rules.load(b.data(),b.size(),779,hash)&&rules.count()==2);
     std::array<ItemStack,4> grid{};grid.fill({10,1,true});
     assert(rules.permits(grid,{12,1,true})&&!rules.permits(grid,{12,2,true}));
-    grid[2].count=2;assert(!rules.permits(grid,{12,1,true}));
+    grid[2].count=2;assert(rules.permits(grid,{12,1,true}));
     grid={};grid[1]={9,1,true};assert(rules.permits(grid,{10,4,true}));
     assert(!rules.load(b.data(),b.size()-1,779,hash)&&rules.permits(grid,{10,4,true}));
     assert(!rules.load(b.data(),b.size(),778,hash));b[69]=1;assert(!rules.load(b.data(),b.size(),779,hash));

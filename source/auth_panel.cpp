@@ -46,14 +46,50 @@ bool AuthPanel::take_tls_probe_request() noexcept {
     probe_ = false;
     return result;
 }
+const char* auth_panel_stage(AuthStatus status) noexcept {
+    switch(status){
+        case AuthStatus::idle:return "Not signed in";
+        case AuthStatus::starting:return "Requesting device authorization";
+        case AuthStatus::waiting_for_browser:return "Waiting for your browser";
+        case AuthStatus::exchanging_xbox:return "Verifying Xbox account";
+        case AuthStatus::exchanging_service:return "Opening Minecraft session";
+        case AuthStatus::verifying_ownership:return "Checking Minecraft ownership";
+        case AuthStatus::loading_profile:return "Loading Minecraft profile";
+        case AuthStatus::ready:return "Minecraft profile verified";
+        case AuthStatus::refreshing:return "Renewing authorization";
+        case AuthStatus::failed:return "Sign-in failed";
+        case AuthStatus::cancelled:return "Sign-in cancelled / signed out";
+        case AuthStatus::identity_verified:return "Microsoft identity verified only";
+    }
+    return "Sign-in state unavailable";
+}
+bool auth_panel_may_close(const AuthPanelView& v) noexcept {
+    // A pending operation must first be explicitly cancelled. Leaving a ready
+    // panel preserves its memory-only session, not a credential file.
+    if(v.cancel_enabled)return false;
+    return v.status==AuthStatus::idle||v.status==AuthStatus::ready||
+           v.status==AuthStatus::failed||v.status==AuthStatus::cancelled||
+           v.status==AuthStatus::identity_verified;
+}
+uint64_t auth_prompt_remaining(const AuthPanelView& v,uint64_t now) noexcept {
+    if(v.status!=AuthStatus::waiting_for_browser||!v.prompt||!now||now>=v.prompt->deadline_s)return 0;
+    return v.prompt->deadline_s-now;
+}
+AuthPrivateVisual auth_private_visual(const AuthPanelView& v,uint64_t now,bool reveal) noexcept {
+    if(!reveal)return AuthPrivateVisual::hidden;
+    if(v.status==AuthStatus::waiting_for_browser&&auth_prompt_remaining(v,now))return AuthPrivateVisual::device_code;
+    if(v.status==AuthStatus::ready&&v.profile)return AuthPrivateVisual::profile_name;
+    return AuthPrivateVisual::hidden;
+}
 AuthPanelAction auth_panel_touch(uint16_t x, uint16_t y) noexcept {
     if (x >= 320 || y >= 240) return AuthPanelAction::none;
-    // Bottom console (8x8 cells): four buttons at rows 19, 21, 23, 25.
-    if (x >= 16 && x < 304) {
-        if (y >= 152 && y < 168) return AuthPanelAction::sign_in;
-        if (y >= 168 && y < 184) return AuthPanelAction::cancel;
-        if (y >= 184 && y < 200) return AuthPanelAction::sign_out;
-        if (y >= 200 && y < 216) return AuthPanelAction::tls_probe;
+    if(y>=177&&y<200){
+        if(x>=8&&x<156)return AuthPanelAction::sign_in;
+        if(x>=164&&x<312)return AuthPanelAction::cancel;
+    }
+    if(y>=202&&y<225){
+        if(x>=8&&x<156)return AuthPanelAction::sign_out;
+        if(x>=164&&x<312)return AuthPanelAction::tls_probe;
     }
     return AuthPanelAction::none;
 }
@@ -68,6 +104,23 @@ bool auth_clock_consistent(int64_t seconds,uint64_t milliseconds_since_1900) noe
     const uint64_t derived=milliseconds_since_1900/1000-epoch_delta;
     const auto wall=static_cast<uint64_t>(seconds);
     return (derived>=wall?derived-wall:wall-derived)<=2;
+}
+bool AuthLocalClock::set_offset_minutes(int minutes,bool local) noexcept {
+    if(!local||minutes < -14*60||minutes > 14*60||minutes%15)return false;
+    if(offset_minutes_!=minutes){offset_minutes_=minutes;clear();}return true;
+}
+bool AuthLocalClock::confirm(int64_t wall,uint64_t ms,uint64_t mono,bool local) noexcept {
+    if(!local)return false;
+    clear();if(!auth_clock_consistent(wall,ms)||!mono||!auth_wall_clock_plausible(wall-int64_t(offset_minutes_)*60))return false;
+    wall_=wall;mono_=mono;return true;
+}
+AuthLocalClockView AuthLocalClock::view(int64_t wall,uint64_t ms,uint64_t mono) const noexcept {
+    AuthLocalClockView v{};v.raw_local_seconds=wall;v.offset_minutes=offset_minutes_;v.consistent=auth_clock_consistent(wall,ms);
+    if(v.consistent){v.unix_seconds=wall-int64_t(offset_minutes_)*60;v.consistent=auth_wall_clock_plausible(v.unix_seconds); }
+    if(!v.consistent||!wall_||mono<mono_||wall<wall_)return v;
+    const auto elapsed=mono-mono_,advance=static_cast<uint64_t>(wall-wall_);
+    v.confirmed=(elapsed>=advance?elapsed-advance:advance-elapsed)<=3;
+    return v;
 }
 AuthMetadataResult auth_probe_if_clock_valid(const char* ca, int64_t seconds) noexcept {
     if (!auth_wall_clock_plausible(seconds)) return {AuthMetadataStatus::clock_invalid};

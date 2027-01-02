@@ -22,17 +22,18 @@ def ivs(tag):
 def main():
     key=X25519PrivateKey.from_private_bytes(bytes(range(32)))
     server=key.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
-    p=subprocess.Popen([sys.argv[1],server.hex()],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    protocol=int(sys.argv[2]) if len(sys.argv)>2 else 779
+    p=subprocess.Popen([sys.argv[1],server.hex(),str(protocol)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     try:
         lines=[p.stdout.readline().strip() for _ in range(4)]
         public,tag,digest,ciphertext=bytes.fromhex(lines[0]),bytes.fromhex(lines[1]),lines[2],bytes.fromhex(lines[3])
         shared=key.exchange(X25519PublicKey.from_public_bytes(public[12:]))
         rawsalt=struct.pack('>Q',0xab0123456789cdef)
         salt=rawsalt+struct.pack('>QQQ',3195254534265565831,8302438179253405948,6794457759077931664)
-        idtext='a=fixture;b=VoxelFixture';conn=idtext+';protocol=779'
+        idtext='a=fixture;b=VoxelFixture';conn=idtext+';protocol='+str(protocol)
         send=derive(shared,salt,'b_to_a;'+conn,16);recv=derive(shared,salt,'a_to_b;'+conn,16)
         vk=derive(shared,salt,'verify;'+idtext,32);ak=derive(shared,salt,'authenticate;'+idtext,32)
-        transcript=b'+'.join((struct.pack('>I',779),rawsalt,b'\x02',b'fixture',server,b'VoxelFixture',public))
+        transcript=b'+'.join((struct.pack('>I',protocol),rawsalt,b'\x02',b'fixture',server,b'VoxelFixture',public))
         assert tag==hmac.new(vk,transcript,hashlib.sha256).digest()
         expected=hmac.new(ak,server+b'+'+public,hashlib.sha256).digest()[:25]
         assert digest==base64.b32hexencode(expected).decode('ascii')

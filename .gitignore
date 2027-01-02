@@ -12,3 +12,7 @@ __pycache__/
 .env.*
 *.pem
 *.key
+
+!/third_party/trust/reviewed_ca.pem
+/logs/
+*.bundle

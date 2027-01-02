@@ -59,12 +59,14 @@ public:
     const std::vector<ChannelOffer>& active() const { return active_; }
     ModDispatch dispatch(std::string_view id, ModPhase phase, const uint8_t* data, size_t size) const;
 };
+struct ModVariantTransform {uint8_t x=0,y=0,z=0;bool uvlock=false;bool rotated()const{return x||y||z;} };
 struct ModTexture { std::string path; uint16_t width, height; };
 enum class ModGeometry : uint8_t { inherit, cube, elements, unsupported };
-struct ModElementFace { std::array<uint8_t,4> uv{}; std::string texture; bool cull=false; };
-struct ModElement { std::array<uint8_t,3> from{},to{};std::array<ModElementFace,6> faces{}; };
-struct ResolvedModFace { std::array<uint8_t,4> uv{}; const ModTexture* texture=nullptr;bool cull=false; };
-struct ResolvedModElement { std::array<uint8_t,3> from{},to{};std::array<ResolvedModFace,6> faces{}; };
+struct ModElementFace { std::array<uint8_t,4> uv{}; std::string texture; bool cull=false;uint8_t rotation=0;bool precise_uv=false;std::array<uint16_t,4> uv_q4{}; };
+struct ModElementRotation {bool present=false;uint8_t axis=0;int8_t angle_steps=0;std::array<int16_t,3> origin_q4{};bool rescale=false;};
+struct ModElement { std::array<uint8_t,3> from{},to{};std::array<ModElementFace,6> faces{};bool precise_pos=false;std::array<int16_t,3> from_q4{},to_q4{};bool shade=true;ModElementRotation rotation{}; };
+struct ResolvedModFace { std::array<uint8_t,4> uv{}; const ModTexture* texture=nullptr;bool cull=false;uint8_t rotation=0;bool precise_uv=false;std::array<uint16_t,4> uv_q4{}; };
+struct ResolvedModElement { std::array<uint8_t,3> from{},to{};std::array<ResolvedModFace,6> faces{};bool precise_pos=false;std::array<int16_t,3> from_q4{},to_q4{};bool shade=true;ModElementRotation rotation{}; };
 struct ModModel { std::string parent; std::map<std::string,std::string,std::less<>> textures;
     ModGeometry geometry=ModGeometry::inherit;
     // axis x,y,z and direction -,+: west,east,down,up,north,south.
@@ -77,6 +79,7 @@ class ModAssetCatalog {
     std::map<std::string,ModTexture,std::less<>> textures_;
     std::map<std::string,ModModel,std::less<>> models_;
     std::map<std::string,std::map<std::string,std::string,std::less<>>,std::less<>> blockstates_,matchstates_;
+    std::map<std::string,std::map<std::string,ModVariantTransform,std::less<>>,std::less<>> matchtransforms_;
 public:
     bool load(std::istream& stream);
     const ModTexture* find_texture(std::string_view id) const;
@@ -84,7 +87,7 @@ public:
     // Canonical sorted property string. Legacy state records match exactly;
     // new complete match inventories allow one unambiguous subset match,
     // with unsupported variants explicitly represented. Null = no support.
-    const std::string* block_model_id(std::string_view block, std::string_view state) const;
+    const std::string* block_model_id(std::string_view block, std::string_view state,ModVariantTransform* transform=nullptr) const;
     // parent- and alias-aware binding resolution; null means absent/unsupported.
     const ModTexture* resolve_texture(std::string_view model, std::string_view slot) const;
     const ModTexture* resolve_cube_face(std::string_view model,int axis,int direction) const;

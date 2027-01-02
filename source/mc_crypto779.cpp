@@ -9,13 +9,39 @@
 #include <mbedtls/ecdh.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/md.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/rsa.h>
 #include <mbedtls/platform_util.h>
 #else
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
+#include <openssl/x509.h>
+#include <openssl/rsa.h>
+#include <openssl/rand.h>
 #endif
 namespace mc {
+bool verify_rsa_signature779(const Bytes& der,const Bytes& message,const uint8_t* sig,size_t n,bool sha1){
+    if(der.empty()||der.size()>2048||message.empty()||message.size()>8192||!sig||!n||n>1024)return false;
+#ifdef __3DS__
+    mbedtls_pk_context key;mbedtls_pk_init(&key);
+    const auto kind=sha1?MBEDTLS_MD_SHA1:MBEDTLS_MD_SHA256;
+    const auto* md=mbedtls_md_info_from_type(kind);unsigned char digest[32]{};
+    bool valid=md&&mbedtls_pk_parse_public_key(&key,der.data(),der.size())==0&&
+        mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA)&&mbedtls_pk_get_bitlen(&key)>=2048&&mbedtls_pk_get_len(&key)==n&&
+        mbedtls_md(md,message.data(),message.size(),digest)==0&&mbedtls_pk_verify(&key,kind,digest,mbedtls_md_get_size(md),sig,n)==0;
+    mbedtls_pk_free(&key);return valid;
+#else
+    const auto* ptr=der.data();
+    EVP_PKEY* key=d2i_PUBKEY(nullptr,&ptr,long(der.size()));
+    EVP_MD_CTX* ctx=EVP_MD_CTX_new();
+    bool valid=key&&ctx&&ptr==der.data()+der.size()&&EVP_PKEY_base_id(key)==EVP_PKEY_RSA&&
+        EVP_PKEY_bits(key)>=2048&&EVP_PKEY_size(key)==int(n)&&
+        EVP_DigestVerifyInit(ctx,nullptr,sha1?EVP_sha1():EVP_sha256(),nullptr,key)==1&&
+        EVP_DigestVerify(ctx,sig,n,message.data(),message.size())==1;
+    EVP_MD_CTX_free(ctx);EVP_PKEY_free(key);return valid;
+#endif
+}
 namespace {
 constexpr uint8_t x25519_spki[]={0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x6e,0x03,0x21,0x00};
 using Digest=std::array<uint8_t,32>;
@@ -140,9 +166,69 @@ Crypto779& Crypto779::operator=(Crypto779&&) noexcept=default;
 bool Crypto779::ready()const{return impl_&&impl_->initialized;}
 bool Crypto779::encrypt(Bytes& b){return ready()&&impl_->update(b,true);}
 bool Crypto779::decrypt(Bytes& b){return ready()&&impl_->update(b,false);}
-bool Crypto779::prepare(const Bytes& server,const std::string& server_id,const std::string& name,uint64_t salt,bool authentication_requested,KeyResponse779& response){
+namespace {
+// Java's signed BigInteger hexadecimal rendering of the SHA-1 proof,
+// independent of transport keys. Leading zero nibbles are omitted.
+std::string signed_hex_sha1(std::array<uint8_t,20> value){
+    const bool negative=(value[0]&0x80)!=0;
+    if(negative){unsigned carry=1;for(auto it=value.rbegin();it!=value.rend();++it){unsigned n=unsigned(uint8_t(~*it))+carry;*it=uint8_t(n);carry=n>>8;}}
+    static constexpr char digits[]="0123456789abcdef";
+    std::string result;bool emitted=false;
+    for(uint8_t b:value)for(unsigned shift:{4u,0u}){const auto n=(b>>shift)&15u;if(n||emitted){result.push_back(digits[n]);emitted=true;}}
+    erase_secret(value.data(),value.size());
+    if(result.empty())return "0";
+    if(negative)result.insert(result.begin(),'-');
+    return result;
+}
+}
+bool Crypto779::prepare_legacy(const Bytes& server,const std::string& server_id,const Bytes& challenge,LegacyKeyResponse& response){
     response={};impl_.reset();
-    if(server.size()!=sizeof x25519_spki+32||!std::equal(std::begin(x25519_spki),std::end(x25519_spki),server.begin())||server_id.size()>64||name.empty()||name.size()>16)return false;
+    if(server.empty()||server.size()>1024||server_id.size()>20||challenge.size()!=4||
+       !std::all_of(server_id.begin(),server_id.end(),[](unsigned char c){return c>=32&&c<=126;}))return false;
+    Secret secret;std::array<uint8_t,20> proof{};LegacyKeyResponse result;
+    bool ok=false;
+#ifdef __3DS__
+    if(R_FAILED(psInit()))return false;
+    mbedtls_pk_context key;mbedtls_pk_init(&key);
+    mbedtls_md_context_t hash;mbedtls_md_init(&hash);
+    ok=mbedtls_pk_parse_public_key(&key,server.data(),server.size())==0&&mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA)&&
+       mbedtls_pk_get_bitlen(&key)>=1024&&mbedtls_pk_get_bitlen(&key)<=4096&&random_bytes(nullptr,secret.bytes.data(),16)==0;
+    if(ok){
+        mbedtls_rsa_set_padding(mbedtls_pk_rsa(key),MBEDTLS_RSA_PKCS_V15,MBEDTLS_MD_NONE);
+        const size_t key_bytes=mbedtls_pk_get_len(&key);
+        auto encrypt=[&](const uint8_t* src,size_t n,Bytes& out){out.resize(key_bytes);size_t written=0;return mbedtls_pk_encrypt(&key,src,n,out.data(),&written,out.size(),random_bytes,nullptr)==0&&written==key_bytes;};
+        const auto* md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA1);
+        ok=encrypt(secret.bytes.data(),16,result.encrypted_secret)&&encrypt(challenge.data(),challenge.size(),result.encrypted_challenge)&&md&&
+           mbedtls_md_setup(&hash,md,0)==0&&mbedtls_md_starts(&hash)==0&&mbedtls_md_update(&hash,reinterpret_cast<const uint8_t*>(server_id.data()),server_id.size())==0&&
+           mbedtls_md_update(&hash,secret.bytes.data(),16)==0&&mbedtls_md_update(&hash,server.data(),server.size())==0&&mbedtls_md_finish(&hash,proof.data())==0;
+    }
+    mbedtls_md_free(&hash);mbedtls_pk_free(&key);psExit();
+#else
+    const auto* cursor=server.data();EVP_PKEY* key=d2i_PUBKEY(nullptr,&cursor,long(server.size()));
+    EVP_PKEY_CTX* ctx=key?EVP_PKEY_CTX_new(key,nullptr):nullptr;EVP_MD_CTX* hash=EVP_MD_CTX_new();
+    ok=key&&ctx&&hash&&cursor==server.data()+server.size()&&EVP_PKEY_base_id(key)==EVP_PKEY_RSA&&
+       EVP_PKEY_bits(key)>=1024&&EVP_PKEY_bits(key)<=4096&&RAND_bytes(secret.bytes.data(),16)==1&&
+       EVP_PKEY_encrypt_init(ctx)>0&&EVP_PKEY_CTX_set_rsa_padding(ctx,RSA_PKCS1_PADDING)>0;
+    if(ok){
+        const auto key_bytes=size_t(EVP_PKEY_size(key));
+        auto encrypt=[&](const uint8_t* src,size_t n,Bytes& out){out.resize(key_bytes);size_t written=key_bytes;return EVP_PKEY_encrypt(ctx,out.data(),&written,src,n)>0&&written==key_bytes;};
+        unsigned written=0;ok=encrypt(secret.bytes.data(),16,result.encrypted_secret)&&encrypt(challenge.data(),challenge.size(),result.encrypted_challenge)&&
+            EVP_DigestInit_ex(hash,EVP_sha1(),nullptr)>0&&EVP_DigestUpdate(hash,server_id.data(),server_id.size())>0&&
+            EVP_DigestUpdate(hash,secret.bytes.data(),16)>0&&EVP_DigestUpdate(hash,server.data(),server.size())>0&&EVP_DigestFinal_ex(hash,proof.data(),&written)>0&&written==20;
+    }
+    EVP_MD_CTX_free(hash);EVP_PKEY_CTX_free(ctx);EVP_PKEY_free(key);
+#endif
+    if(!ok){erase_secret(proof.data(),proof.size());return false;}
+    result.session_digest=signed_hex_sha1(proof);erase_secret(proof.data(),proof.size());
+    std::array<uint8_t,32> iv{};std::copy_n(secret.bytes.begin(),16,iv.begin());std::copy_n(secret.bytes.begin(),16,iv.begin()+16);
+    std::unique_ptr<Impl> candidate(new(std::nothrow) Impl);
+    ok=candidate&&candidate->init(secret.bytes,secret.bytes,iv);erase_secret(iv.data(),iv.size());
+    if(!ok)return false;
+    impl_=std::move(candidate);response=std::move(result);return true;
+}
+bool Crypto779::prepare(const Bytes& server,const std::string& server_id,const std::string& name,uint64_t salt,bool authentication_requested,KeyResponse779& response,uint32_t protocol){
+    response={};impl_.reset();
+    if((protocol!=778&&protocol!=779)||server.size()!=sizeof x25519_spki+32||!std::equal(std::begin(x25519_spki),std::end(x25519_spki),server.begin())||server_id.size()>64||name.empty()||name.size()>16)return false;
     Digest public_raw{};
     Secret shared,prk,send,recv,auth,verify;
     if(!exchange(server.data()+sizeof x25519_spki,public_raw,shared.bytes))return false;
@@ -153,10 +239,10 @@ bool Crypto779::prepare(const Bytes& server,const std::string& server_id,const s
     append_be(kdf_salt,3195254534265565831ull,8);append_be(kdf_salt,8302438179253405948ull,8);append_be(kdf_salt,6794457759077931664ull,8);
     if(!mac(kdf_salt.data(),kdf_salt.size(),shared.bytes.data(),32,prk.bytes))return false;
     std::string identity="a="+server_id+";b="+name;
-    const auto connection=identity+";protocol=779";
+    const auto connection=identity+";protocol="+std::to_string(protocol);
     if(!derive(prk.bytes,"a_to_b;"+connection,recv.bytes)||!derive(prk.bytes,"b_to_a;"+connection,send.bytes)||
        !derive(prk.bytes,"authenticate;"+identity,auth.bytes)||!derive(prk.bytes,"verify;"+identity,verify.bytes))return false;
-    Bytes transcript;append_be(transcript,779,4);
+    Bytes transcript;append_be(transcript,protocol,4);
     transcript.push_back('+');append(transcript,salt_bytes);transcript.push_back('+');transcript.push_back(authentication_requested?1:2);
     transcript.push_back('+');append(transcript,server_id);transcript.push_back('+');append(transcript,server);transcript.push_back('+');append(transcript,name);transcript.push_back('+');append(transcript,result.public_key_der);
     if(!mac(verify.bytes.data(),32,transcript.data(),transcript.size(),result.integrity))return false;

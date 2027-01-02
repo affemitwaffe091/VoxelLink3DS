@@ -1,6 +1,7 @@
 #include "full_vanilla_materials.hpp"
 #include <array>
 #include <algorithm>
+#include <cstring>
 namespace mc {
 namespace {
 bool u8(std::istream& s,std::uint8_t& v){int x=s.get();if(x<0)return false;v=std::uint8_t(x);return true;}
@@ -20,12 +21,13 @@ bool FullVanillaMaterials::load(std::istream& in,std::uint32_t expected){
  std::size_t total_elements=0;
  for(unsigned i=0;i<nm;++i){
   auto& m=f.materials_[i];std::uint8_t flags,n;
-  if(!u8(in,flags)||!u8(in,n)||flags>(v4?15:7)||n>64||n>65536-total_elements)return false;
+  if(!u8(in,flags)||!u8(in,n)||flags>(v4?16:7)||n>64||n>65536-total_elements)return false;
   total_elements+=n;
   if(i<2){if(n||flags!=(i==0?1:0))return false;}
+  else if(flags==16){if(n||!v4)return false;}
   else if(!n||!(flags&1))return false;
   m.style={1,1,1,1,bool(flags&1),bool(flags&2),false,false};
-  m.cube=flags&4;m.approx_dynamic=flags&8;if((m.cube&&n!=1)||(m.approx_dynamic&&(m.cube||m.style.occludes)))return false;
+  m.cube=flags&4;m.approx_dynamic=flags&8;m.invisible=flags==16;if((m.cube&&n!=1)||(m.approx_dynamic&&(m.cube||m.style.occludes)))return false;
   m.elements.resize(n);
   bool blended=false,nonblend=false;
   for(auto& e:m.elements){
@@ -87,14 +89,99 @@ bool FullVanillaMaterials::load(std::istream& in,std::uint32_t expected){
   f.alpha_[i]=alpha;
  }
  if(in.peek()!=EOF||in.bad())return false;
- for(auto id:f.states_)if(f.materials_[id].approx_dynamic)++f.stats_.approximate_dynamic;
+ for(auto id:f.states_){if(f.materials_[id].approx_dynamic)++f.stats_.approximate_dynamic;if(f.materials_[id].invisible)++f.stats_.invisible_model;}
  f.stats_.states=ns;f.stats_.materials=nm;f.stats_.tiles=nt;
  *this=std::move(f);return true;
 }
 const FullVanillaMaterials::Material& FullVanillaMaterials::material(BlockState s)const{
  static const Material fallback{{1,1,1,1,true,false,false},false,{}};
  if(materials_.empty())return fallback;
+ if((s&0xf0000000u)==0x10000000u||(s&0xf0000000u)==external_alias_tag){auto ext=external_.find(s);if(ext!=external_.end())return ext->second.model;}
+ if((s&0xf0000000u)==weighted_alias_tag){auto index=s&0x0fffffffu;if(index<weighted_aliases_.size())return materials_[weighted_aliases_[index].material];}
  return materials_[s<states_.size()?states_[s]:0];
+}
+BlockState FullVanillaMaterials::base_state(BlockState s)const{
+ if((s&0xf0000000u)==external_alias_tag){auto index=s&0x0fffffffu;if(index<external_alias_base_.size())return external_alias_base_[index];}
+ if((s&0xf0000000u)==weighted_alias_tag){auto index=s&0x0fffffffu;if(index<weighted_aliases_.size())return weighted_aliases_[index].base;}
+ return s;
+}
+bool FullVanillaMaterials::has_asset(BlockState s)const{s=base_state(s);return (s<states_.size()&&states_[s]>=2)||external_.count(s)!=0;}
+bool FullVanillaMaterials::load_weighted_variants(std::istream& in,uint32_t expected){
+ char h[4];uint32_t proto,states,count;
+ if(states_.empty()||!expected||!in.read(h,4)||std::memcmp(h,"VWW1",4)||!u32(in,proto)||proto!=expected||!u32(in,states)||states!=states_.size()||!u32(in,count)||count>4096)return false;
+ std::vector<uint16_t> index(states,0xffff);std::vector<WeightedRow> rows;std::vector<WeightedAlias> aliases;rows.reserve(count);
+ auto safe=[&](uint16_t id){
+   if(id<2||id>=materials_.size())return false;
+   auto& m=materials_[id];
+   if(m.approx_dynamic||m.invisible||m.elements.empty())return false;
+   if(m.cube){if(!m.style.occludes||m.style.blended||m.elements.size()!=1)return false;
+     for(auto& face:m.elements[0].faces)if(!face.tile||face.tile>=alpha_.size()||alpha_[face.tile]!=AtlasAlpha::opaque||face.alpha_override!=0)return false;
+   }else{if(m.style.occludes)return false;for(auto& e:m.elements)for(auto& face:e.faces)if(face.self_cull)return false;}
+   return true;};
+ for(uint32_t n=0;n<count;++n){uint32_t state;uint8_t choices;
+  if(!u32(in,state)||state>=states||index[state]!=0xffff||!safe(states_[state])||!u8(in,choices)||choices<2||choices>16)return false;
+  WeightedRow row;std::vector<uint16_t> seen;bool includes_base=false;
+  for(unsigned j=0;j<choices;++j){uint16_t material_id,w;if(!u16(in,material_id)||!u16(in,w)||!w||!safe(material_id)||std::find(seen.begin(),seen.end(),material_id)!=seen.end())return false;
+   auto& m=materials_[material_id];auto& base=materials_[states_[state]];
+   if(m.cube!=base.cube||m.style.occludes!=base.style.occludes)return false;
+   if(m.cube)for(unsigned face=0;face<6;++face)if(m.elements[0].faces[face].tint_index!=base.elements[0].faces[face].tint_index)return false;
+   seen.push_back(material_id);row.total+=w;BlockState visual=state;
+   if(material_id==states_[state])includes_base=true;else{if(aliases.size()>=65536)return false;visual=weighted_alias_tag|uint32_t(aliases.size());aliases.push_back({material_id,state});}
+   row.choices.push_back({visual,w});
+  }
+  if(!includes_base)return false;
+  index[state]=uint16_t(rows.size());rows.push_back(std::move(row));
+ }
+ if(in.peek()!=EOF||in.bad())return false;
+ weighted_index_.swap(index);weighted_.swap(rows);weighted_aliases_.swap(aliases);return true;
+}
+unsigned FullVanillaMaterials::apply_weighted_variants(MeshSnapshot& snapshot)const{
+ if((weighted_.empty()&&external_weighted_.empty())||!snapshot.valid())return 0;
+ unsigned changed=0;
+ auto mix=[](uint64_t x){x^=x>>30;x*=0xbf58476d1ce4e5b9ULL;x^=x>>27;x*=0x94d049bb133111ebULL;return x^(x>>31);};
+ for(int y=0;y<16;++y)for(int z=0;z<16;++z)for(int x=0;x<16;++x){auto& state=snapshot.states[(size_t(y+1)*18+size_t(z+1))*18+size_t(x+1)];
+  const bool vanilla=state<weighted_index_.size()&&weighted_index_[state]!=0xffff;const auto external=(state&0xf0000000u)==0x10000000u&&!external_weighted_.empty()?external_weighted_.find(state):external_weighted_.end();if(!vanilla&&external==external_weighted_.end())continue;
+  // Stable independent coordinate hash. Not the proprietary client RNG.
+  uint64_t wx=uint64_t(int64_t(snapshot.pos.x)*16+x),wy=uint64_t(int64_t(snapshot.pos.y)*16+y),wz=uint64_t(int64_t(snapshot.pos.z)*16+z);
+  uint64_t seed=mix(wx+0x9e3779b97f4a7c15ULL)^mix(wy+0xd1b54a32d192ed03ULL)^mix(wz+0x94d049bb133111ebULL)^mix(state);
+  if(vanilla){const auto& row=weighted_[weighted_index_[state]];uint32_t choice=uint32_t(mix(seed)%row.total);for(const auto& option:row.choices){if(choice<option.weight){if(state!=option.visual){state=option.visual;++changed;}break;}choice-=option.weight;}}
+  else{const auto& row=external->second;uint64_t choice=mix(seed)%row.total;for(const auto& option:row.choices){if(choice<option.weight){if(state!=option.visual){state=option.visual;++changed;}break;}choice-=option.weight;}}
+
+ }
+ return changed;
+}
+bool FullVanillaMaterials::load_flow_sprites(std::istream& in,uint32_t expected){
+ char h[4];uint32_t protocol;uint8_t n;
+ if(!expected||!atlas_.side()||flow_[0].tile||!in.read(h,4)||h[0]!='V'||h[1]!='F'||h[2]!='F'||h[3]!='1'||!u32(in,protocol)||protocol!=expected||!u8(in,n)||n!=2||atlas_.capacity()-atlas_.count()<2)return false;
+ std::array<FlowSprite,2> next{};
+ for(unsigned i=0;i<2;++i){
+  auto& f=next[i];uint8_t cells,steps;if(!u8(in,cells)||!cells||cells>64||!u8(in,steps)||!steps||steps>128)return false;
+  f.steps.resize(steps);f.frames.resize(cells);
+  for(auto& step:f.steps){if(!u8(in,step.index)||step.index>=cells||!u16(in,step.duration)||!step.duration||step.duration>1200)return false;f.total+=step.duration;}
+  for(auto& frame:f.frames){
+   if(!in.read(reinterpret_cast<char*>(frame.data()),frame.size()))return false;
+   // Water is explicitly blended; lava must remain fully opaque in all frames.
+   if(i==1)for(size_t k=3;k<frame.size();k+=4)if(frame[k]!=255)return false;
+  }
+ }
+ if(in.peek()!=EOF||in.bad())return false;
+ TextureAtlas atlas=atlas_;auto alpha=alpha_;
+ for(unsigned i=0;i<2;++i){
+  auto& f=next[i];if(alpha.size()>=65535)return false;
+  f.tile=uint16_t(alpha.size());auto& first=f.frames[f.steps[0].index];
+  if(!atlas.insert(f.tile,first.data(),first.size()))return false;
+  alpha.push_back(i==0?AtlasAlpha::blended:AtlasAlpha::opaque);
+ }
+ atlas_=std::move(atlas);alpha_=std::move(alpha);flow_=std::move(next);stats_.tiles=alpha_.size();return true;
+}
+uint16_t FullVanillaMaterials::flow_tile(FluidKind k)const{
+ return k==FluidKind::water?flow_[0].tile:k==FluidKind::lava?flow_[1].tile:0;
+}
+bool FullVanillaMaterials::flow_frame(FluidKind k,uint64_t tick,uint8_t& index,const uint8_t*& rgba)const{
+ if(!flow_tile(k))return false;
+ const auto& f=flow_[k==FluidKind::water?0:1];auto t=tick%f.total;
+ for(auto step:f.steps){if(t<step.duration){index=step.index;rgba=f.frames[index].data();return true;}t-=step.duration;}
+ return false;
 }
 BlockStyle FullVanillaMaterials::style(BlockState s)const{return material(s).style;}
 BlockStyle FullVanillaMaterials::style_cb(BlockState s,void* p){return static_cast<FullVanillaMaterials*>(p)->style(s);}
@@ -109,9 +196,9 @@ bool FullVanillaMaterials::load_biome_kinds(std::istream& in,std::uint32_t expec
  biome_kinds_.swap(next);return true;
 }
 BiomeTintKind FullVanillaMaterials::biome_kind_cb(BlockState s,int axis,int dir,std::uint8_t index,void* p){
- auto& f=*static_cast<FullVanillaMaterials*>(p);if(s>=f.biome_kinds_.size())return BiomeTintKind::none;
+ auto& f=*static_cast<FullVanillaMaterials*>(p);auto original=f.base_state(s);if(original>=f.biome_kinds_.size())return BiomeTintKind::none;
  if(index==255){auto& m=f.material(s);if(!m.cube||axis<0||axis>=3||(dir!=1&&dir!=-1))return BiomeTintKind::none;index=m.elements[0].faces[axis*2+(dir>0)].tint_index;}
- return index?BiomeTintKind(f.biome_kinds_[s]):BiomeTintKind::none;
+ return index?BiomeTintKind(f.biome_kinds_[original]):BiomeTintKind::none;
 }
 std::uint8_t FullVanillaMaterials::uv_cb(BlockState s,int axis,int dir,void* p){auto& m=static_cast<FullVanillaMaterials*>(p)->material(s);return m.cube&&axis>=0&&axis<3&&(dir==1||dir==-1)?m.elements[0].faces[axis*2+(dir>0)].uv_corners:0xe4;}
 }

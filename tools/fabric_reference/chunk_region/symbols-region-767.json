@@ -1,0 +1,14 @@
+{
+  "REGISTRY_BUF": "net.minecraft.network.RegistryFriendlyByteBuf",
+  "REGISTRY_ACCESS_CLASS": "net.minecraft.core.RegistryAccess",
+  "STREAM_CODEC": "net.minecraft.network.codec.StreamCodec",
+  "LEVEL": "net.minecraft.world.level.Level",
+  "LEVEL_CHUNK_GET": [
+    "net.minecraft.world.level.Level",
+    "getChunk",
+    [
+      "int",
+      "int"
+    ]
+  ]
+}

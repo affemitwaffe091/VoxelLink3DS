@@ -87,7 +87,7 @@ void AuthFlow::fail(AuthError error) noexcept {
 void AuthFlow::cancel() noexcept {
     erase();
     status_ = AuthStatus::cancelled;
-    error_ = AuthError::none;
+    error_ = AuthError::none;last_http_status_=0;last_aadsts_code_=0;last_detail_=AuthDetail::none;last_step_=AuthStep::device_start;
 }
 bool AuthFlow::monotonic(uint64_t now) {
     if (now < last_now_ || now > std::numeric_limits<uint64_t>::max() - clock_headroom) {
@@ -104,7 +104,7 @@ bool AuthFlow::begin(const AuthConfig& config, uint64_t now, bool local_user_act
         return false;
     }
     erase();
-    error_ = AuthError::none;
+    error_ = AuthError::none;last_http_status_=0;last_aadsts_code_=0;last_detail_=AuthDetail::none;last_step_=AuthStep::device_start;
     if (config.goal == AuthGoal::microsoft_identity_only && config.allow_refresh) {
         fail(AuthError::invalid_registration); return false;
     }
@@ -118,7 +118,10 @@ bool AuthFlow::begin(const AuthConfig& config, uint64_t now, bool local_user_act
     config_ = config;
     active_ = true;
     deadline_s_ = now + max_device_wait;
-    transition(AuthStep::device_start, AuthStatus::starting, now);
+    if(config.allow_refresh&&provider_.has_saved_account()){
+        deadline_s_=now+max_exchange_wait;
+        transition(AuthStep::microsoft_refresh,AuthStatus::refreshing,now);
+    }else transition(AuthStep::device_start, AuthStatus::starting, now);
     return true;
 }
 void AuthFlow::transition(AuthStep step, AuthStatus status, uint64_t now) noexcept {
@@ -130,14 +133,14 @@ void AuthFlow::transition(AuthStep step, AuthStatus status, uint64_t now) noexce
 AuthStatus AuthFlow::tick(uint64_t now) {
     if (!active_ || !monotonic(now)) return status_;
     if (status_ == AuthStatus::ready) {
-        // Explicitly opted-in memory-only refresh; no credentials on SD.
+        // Renew via the provider without exposing credentials to the UI.
         if (now < token_expiry_s_) return status_;
         if (!config_.allow_refresh) { fail(AuthError::expired); return status_; }
         deadline_s_ = now + max_exchange_wait;
         transition(AuthStep::microsoft_refresh, AuthStatus::refreshing, now);
     }
     if (now >= deadline_s_ ||
-        ((step_ == AuthStep::ownership || step_ == AuthStep::profile) &&
+        ((step_ == AuthStep::ownership || step_ == AuthStep::profile || step_==AuthStep::profile_certificate) &&
          now >= token_expiry_s_)) {
         fail(AuthError::expired); return status_;
     }
@@ -147,6 +150,7 @@ AuthStatus AuthFlow::tick(uint64_t now) {
         step_, generation_, bounded(config_.client_id), config_.allow_refresh, {},
         AuthSessionDigest::legacy_signed_hex, config_.goal
     });
+    last_step_=step_;last_http_status_=reply.http_status;last_aadsts_code_=reply.aadsts_code;last_detail_=reply.detail;
     if (reply.security == AuthSecurity::rejected ||
         (reply.security != AuthSecurity::verified_https && reply.code != AuthReplyCode::temporary)) {
         fail(AuthError::tls_rejected); return status_;
@@ -177,17 +181,18 @@ AuthStatus AuthFlow::tick(uint64_t now) {
         case AuthReplyCode::expired: fail(AuthError::expired); return status_;
         case AuthReplyCode::not_owned: fail(AuthError::not_owned); return status_;
         case AuthReplyCode::not_provisioned: fail(AuthError::provider_required); return status_;
-        default: fail(AuthError::invalid_response); return status_;
+        case AuthReplyCode::restricted: fail(AuthError::account_restricted);return status_;
+        default: fail(step_==AuthStep::profile_certificate?AuthError::certificate_invalid:AuthError::invalid_response); return status_;
     }
 
     switch (step_) {
         case AuthStep::device_start:
-            if (!valid_prompt(bounded(reply.user_code)) ||
+            if ((reply.uri!=AuthVerificationUri::device_login&&reply.uri!=AuthVerificationUri::consumer_link)||!valid_prompt(bounded(reply.user_code)) ||
                 !reply.expires_in_s || reply.expires_in_s > max_device_wait ||
                 !reply.interval_s || reply.interval_s > max_poll_interval) {
                 fail(AuthError::invalid_response); break;
             }
-            prompt_.code = reply.user_code;
+            prompt_.code = reply.user_code;prompt_.uri=reply.uri;
             prompt_.deadline_s = deadline_s_ = now + reply.expires_in_s;
             poll_interval_s_ = std::max<uint32_t>(5, reply.interval_s);
             transition(AuthStep::device_poll, AuthStatus::waiting_for_browser, now);
@@ -228,10 +233,15 @@ AuthStatus AuthFlow::tick(uint64_t now) {
                 fail(AuthError::invalid_response); break;
             }
             profile_ = reply.profile;
+            if(provider_.requires_profile_certificate()){transition(AuthStep::profile_certificate,AuthStatus::loading_profile,now);break;}
             status_ = AuthStatus::ready;
             next_s_ = token_expiry_s_;
             temporary_failures_ = 0;
             break;
+        case AuthStep::profile_certificate:
+            if(!reply.expires_in_s||reply.expires_in_s>max_token_life||now>=token_expiry_s_){fail(AuthError::certificate_invalid);break;}
+            token_expiry_s_=std::min(token_expiry_s_,now+reply.expires_in_s);
+            status_=AuthStatus::ready;next_s_=token_expiry_s_;temporary_failures_=0;break;
         case AuthStep::session_join:
             fail(AuthError::invalid_response);
             break;
@@ -246,6 +256,7 @@ const AuthProfile* AuthFlow::profile() const noexcept {
 }
 AuthJoin AuthFlow::authorize_session(std::string_view server_hash, uint64_t now,
                                     bool locally_requested_gameplay, AuthSessionDigest format) {
+    last_step_=AuthStep::session_join;last_http_status_=0;last_aadsts_code_=0;last_detail_=AuthDetail::none;
     if (!locally_requested_gameplay || !valid_hash(server_hash, format)) return AuthJoin::invalid_request;
     if (!active_ || !monotonic(now) || status_ != AuthStatus::ready)
         return AuthJoin::not_ready;
@@ -265,6 +276,7 @@ AuthJoin AuthFlow::authorize_session(std::string_view server_hash, uint64_t now,
         AuthStep::session_join, generation_, bounded(config_.client_id),
         config_.allow_refresh, server_hash, format, config_.goal
     });
+    last_step_=AuthStep::session_join;last_http_status_=reply.http_status;last_aadsts_code_=reply.aadsts_code;last_detail_=reply.detail;
     if (reply.security == AuthSecurity::rejected ||
         (reply.security != AuthSecurity::verified_https && reply.code != AuthReplyCode::temporary)) {
         fail(AuthError::tls_rejected); return AuthJoin::refused;
@@ -275,6 +287,7 @@ AuthJoin AuthFlow::authorize_session(std::string_view server_hash, uint64_t now,
     else if (reply.code == AuthReplyCode::not_owned) fail(AuthError::not_owned);
     else if (reply.code == AuthReplyCode::not_provisioned) fail(AuthError::provider_required);
     else if (reply.code == AuthReplyCode::declined) fail(AuthError::authorization_declined);
+    else if(reply.code==AuthReplyCode::restricted)fail(AuthError::account_restricted);
     else fail(AuthError::invalid_response);
     return AuthJoin::refused;
 }
@@ -291,7 +304,17 @@ const char* auth_error_text(AuthError error) noexcept {
         case AuthError::not_owned: return "Minecraft Java entitlement required";
         case AuthError::network_unavailable: return "Authentication service unavailable";
         case AuthError::clock_error: return "Invalid monotonic clock";
+        case AuthError::account_restricted:return "Account or service authorization restricted";
+        case AuthError::certificate_invalid:return "Secure profile certificate unavailable or invalid";
     }
     return "Unknown authentication error";
 }
+const char* auth_step_text(AuthStep step)noexcept{switch(step){
+ case AuthStep::device_start:return "Microsoft device code";case AuthStep::device_poll:return "Microsoft authorization";
+ case AuthStep::xbox_user:return "Xbox user authorization";case AuthStep::xbox_service:return "Xbox service authorization";
+ case AuthStep::minecraft_token:return "Minecraft sign-in";case AuthStep::ownership:return "Java entitlement";
+ case AuthStep::profile:return "Minecraft profile";case AuthStep::profile_certificate:return "Secure profile certificate";
+ case AuthStep::microsoft_refresh:return "Microsoft refresh";case AuthStep::session_join:return "Server session authorization";
+ }return "Unknown authentication stage";}
+const char* auth_detail_text(AuthDetail detail)noexcept{switch(detail){case AuthDetail::none:return "";case AuthDetail::network:return "Network timeout/failure";case AuthDetail::tls:return "TLS trust rejected";case AuthDetail::http_status:return "Service status rejected";case AuthDetail::non_json_response:return "Non-JSON service response";case AuthDetail::certificate_time:return "Certificate time rejected";case AuthDetail::certificate_key:return "Certificate key rejected";case AuthDetail::certificate_signature:return "Certificate signature encoding rejected";case AuthDetail::invalid_json:return "Invalid service payload";case AuthDetail::invalid_schema:return "Unexpected service response fields";case AuthDetail::minecraft_app_registration_invalid:return "Minecraft: invalid app registration";case AuthDetail::minecraft_exchange_forbidden:return "Minecraft denial not classified";case AuthDetail::minecraft_service_forbidden:return "Minecraft service denied";case AuthDetail::xbox_account_restricted:return "Xbox account action required";case AuthDetail::xbox_policy_restricted:return "Xbox sandbox access denied";case AuthDetail::xbox_token_rejected:return "Xbox credential refused";case AuthDetail::xbox_service_unavailable:return "Xbox service unavailable";}return "Unknown service error";}
 } // namespace mc

@@ -1,0 +1,5 @@
+#include "ui_text_caret.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace mc;
+int main(){std::string text="Aä😀Z";UiTextCaret c;c.end(text);assert(c.move(text,-1)&&c.byte==7);assert(c.move(text,-1)&&c.byte==3);c.insert(text,"Ö");assert(text=="AäÖ😀Z"&&c.byte==5);assert(c.erase(text)&&text=="Aä😀Z"&&c.byte==3);assert(c.erase(text)&&text=="A😀Z"&&c.byte==1);c.byte=3;c.bound(text);assert(c.byte==1);assert(c.move(text,1)&&c.byte==5);auto view=ui_text_viewport(text,c.byte,2,2);assert(view.row==1&&view.column==0&&view.lines[0]=="A😀"&&view.lines[1]=="Z");view=ui_text_viewport("A\nB\r\nC",5,50,2);assert(view.row==2&&view.column==0&&view.first==1&&view.lines.size()==3);view=ui_text_viewport("ABCD",4,2,1);assert(view.row==2&&view.column==0&&view.first==2);view=ui_text_viewport("AB\nCD",5,2,4);assert(view.lines.size()==3&&view.lines[0]=="AB"&&view.lines[1]=="CD"&&view.row==2);view=ui_text_viewport("Aä\nB😀C",0,50,4);assert(ui_text_cell_byte("Aä\nB😀C",view,1,1)==5&&ui_text_cell_byte("Aä\nB😀C",view,1,2)==9);puts("Bounded UTF8 scalar caret inserts/erases, multiline viewport and wrap PASS");}

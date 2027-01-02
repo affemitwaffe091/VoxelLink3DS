@@ -1,0 +1,8 @@
+#include "native_font_projection.hpp"
+#include "bitmap_font_catalog.hpp"
+#include <cassert>
+#include <fstream>
+#include <sstream>
+#include <cstdio>
+static bool read(const std::vector<uint8_t>& v,mc::BitmapFontCatalog& font){std::istringstream in(std::string(v.begin(),v.end()),std::ios::binary);return font.load(in,779);}
+int main(int argc,char** argv){assert(argc==3);mc::NativeAssetArchive arc;mc::ResourceProgress progress;assert(arc.open_verified(argv[1],779,progress));std::vector<uint8_t> owner,layer;mc::NativeFontReport report;assert(mc::project_native_font_catalog(arc,779,progress,owner,report));mc::BitmapFontCatalog font;assert(read(owner,font));assert(font.lookup('A')&&font.lookup('?')&&font.lookup(0xe4)&&font.lookup(0xdf)&&font.lookup(0x410)&&font.lookup(' ')->advance==4);printf("Authorized bitmap glyphs %u, %u bitmap providers, %u space, %u unsupported\n",report.glyphs,report.bitmap_providers,report.space_providers,report.unsupported_providers);auto original_b=*font.lookup('B');mc::LocalResourcePack pack;std::ifstream zip(argv[2],std::ios::binary);assert(pack.load(zip,"",true));assert(arc.set_resource_layers({&pack}));assert(mc::project_native_font_catalog(arc,779,progress,layer,report));assert(read(layer,font));assert(font.lookup('A')->rows[0]==1&&font.lookup('A')->width==1&&font.lookup('B')->rows==original_b.rows&&font.lookup(0xe4));auto saved=layer;layer.push_back(1);assert(!read(layer,font)&&font.lookup('A')->rows[0]==1);progress.cancel.store(true);assert(!mc::project_native_font_catalog(arc,779,progress,layer,report)&&layer.size()==saved.size()+1);puts("Bitmap provider upper-layer glyph priority, baseline fallback, strict trailing/cancel PASS");}

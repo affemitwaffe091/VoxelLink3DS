@@ -1,0 +1,19 @@
+package voxellink.reference;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import io.netty.buffer.Unpooled;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import com.google.gson.Gson;
+
+/** Dev-only official loaded-region encoder; no gameplay state changes. */
+public final class RegionChunkProbe implements ModInitializer {
+    @Override public void onInitialize(){String output=System.getProperty("voxellink.chunk.output");if(output==null)throw new IllegalStateException("Probe requires explicit local output");int centerX=Integer.getInteger("voxellink.chunk.centerX",-1),centerZ=Integer.getInteger("voxellink.chunk.centerZ",0),radius=Integer.getInteger("voxellink.chunk.radius",4);if(radius<0||radius>5||Math.abs(centerX)>64||Math.abs(centerZ)>64)throw new IllegalArgumentException("region cap");ServerLifecycleEvents.SERVER_STARTED.register(server->{try{
+        Object world=VoxelFixture.call(server,"OVERWORLD"),cache=VoxelFixture.call(world,"CHUNK_SOURCE"),light=VoxelFixture.call(cache,"LIGHT_ENGINE_GET"),access=VoxelFixture.call(server,"REGISTRY_ACCESS");List<Object> manifest=new ArrayList<>(),missing=new ArrayList<>();Path root=Path.of(output);
+        for(int z=centerZ-radius;z<=centerZ+radius;++z)for(int x=centerX-radius;x<=centerX+radius;++x){Object chunk=VoxelFixture.call(cache,"CHUNK_NOW",new Class<?>[]{int.class,int.class},x,z);boolean already=chunk!=null;if(!already){chunk=((@LEVEL@)world).@LEVEL_CHUNK_GET@(x,z);}if(chunk==null){missing.add(VoxelFixture.row("x",x,"z",z));continue;}Object packet=VoxelFixture.make(VoxelFixture.c("CHUNK_PACKET"),new Class<?>[]{VoxelFixture.c("LEVEL_CHUNK"),VoxelFixture.c("LIGHT_ENGINE"),BitSet.class,BitSet.class},chunk,light,null,null);
+            @REGISTRY_BUF@ buf=new @REGISTRY_BUF@(Unpooled.buffer(),(@REGISTRY_ACCESS_CLASS@)access);byte[] bytes;try{Object codec=VoxelFixture.field(VoxelFixture.c("CHUNK_PACKET"),"CHUNK_CODEC");@STREAM_CODEC@ raw=(@STREAM_CODEC@)codec;raw.encode(buf,packet);int n=buf.readableBytes();if(n<8||n>8*1024*1024)throw new IllegalStateException("Chunk payload cap");bytes=new byte[n];buf.readBytes(bytes);}finally{buf.release();}
+            String name="runtime-chunk-767-"+x+"-"+z+".bin";Path dest=root.resolve(name),part=root.resolve(name+".part");if(Files.exists(dest))throw new IllegalStateException("Existing witness");Files.write(part,bytes,StandardOpenOption.CREATE_NEW);Files.move(part,dest,StandardCopyOption.ATOMIC_MOVE);String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));manifest.add(VoxelFixture.row("file",name,"x",x,"z",z,"bytes",bytes.length,"sha256",sha,"already_loaded",already));}
+        Path dest=root.resolve("runtime-region-767.json"),part=root.resolve("runtime-region-767.json.part");Files.writeString(part,new Gson().toJson(VoxelFixture.row("game",VoxelFixture.version("minecraft"),"center_x",centerX,"center_z",centerZ,"radius",radius,"chunks",manifest,"missing",missing))+"\n",StandardOpenOption.CREATE_NEW);Files.move(part,dest,StandardCopyOption.ATOMIC_MOVE);System.out.println("VOXELLINK_REGION_WIRE "+manifest.size()+" loaded, "+missing.size()+" missing");
+    }catch(Exception e){throw new RuntimeException("Official loaded region witness failed",e);}});}
+}

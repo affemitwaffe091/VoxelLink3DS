@@ -5,7 +5,7 @@ No downloads. Output private binary, not a distributable asset pack.
 import argparse,collections,hashlib,json,pathlib,re,struct,zipfile,zlib,math
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('archive',type=pathlib.Path);p.add_argument('blocks',type=pathlib.Path);p.add_argument('output',type=pathlib.Path)
-p.add_argument('--oracle',type=pathlib.Path);p.add_argument('--protocol',type=int,required=True);p.add_argument('--authorized',action='store_true',required=True)
+p.add_argument('--tile-map',type=pathlib.Path);p.add_argument('--oracle',type=pathlib.Path);p.add_argument('--fluid-animation',type=pathlib.Path);p.add_argument('--protocol',type=int,required=True);p.add_argument('--authorized',action='store_true',required=True)
 a=p.parse_args()
 if a.archive.stat().st_size>64<<20 or a.blocks.stat().st_size>64<<20:raise SystemExit('input bound')
 D=('west','east','down','up','north','south')
@@ -227,9 +227,9 @@ def make_element(e,t,x,y,uvlock,z=0):
    k=(k+rot//90)%4;code|=k<<(2*i)
   tx,force=texref(fd['texture'],t);tid,alpha,rect,sheet=face_tile(tx,rect);alpha=2 if force else alpha;sheet_used|=sheet
   tint=fd.get('tintindex',-1)
-  if type(tint) is not int or tint not in (-1,0):raise Unsupported('tint index')
+  if type(tint) is not int or (tint not in (-1,0) and not (tint==1 and fd['texture']=='#stem' and tx in ('block/pink_petals_stem','block/wildflowers_stem'))):raise Unsupported('tint index')
   cull=not turned and fd.get('cullface')==face and (nl[ax] if sgn<0 else nh[ax])==(0 if sgn<0 else 16)
-  result[new]=(tid,*(round(v*16) for v in rect),code,int(cull),alpha,int(tint==0))
+  result[new]=(tid,*(round(v*16) for v in rect),code,int(cull),alpha,int(tint>=0))
   if turned:
    pts4=tuple(tuple(round(v*16) for v in model_turn(pts[trans.index(q)])) for q in canonical)
    if any(not -256<=v<=512 for q in pts4 for v in q):raise Unsupported('rotated position outside bounds')
@@ -308,7 +308,50 @@ def static_banner(block,props):
  if not wall:elems.append(box([7,0,7],[9,32,9],[11,1,12,8],rot))
  return (1|8,tuple(elems)),False,False
 
+# Static closed shulker boxes: original local entity sheets, independent
+# base/lid cuboids, no opening animation or exact engine mesh assertion.
+def static_shulker(block,props):
+ color=block.removesuffix('_shulker_box') if block!='shulker_box' else ''
+ if color and color not in banner_colors:raise Unsupported('shulker color')
+ face=props.get('facing')
+ rotations={'up':(0,0),'down':(180,0),'north':(90,0),'south':(270,0),'east':(90,90),'west':(270,90)}
+ if face not in rotations:raise Unsupported('shulker facing')
+ x,y=rotations[face];tex='entity/shulker/shulker'+('_'+color if color else '')
+ def box(lo,hi,tx,ty):
+  w,h,d=[hi[i]-lo[i] for i in range(3)]
+  uv=((tx,ty+d,tx+d,ty+d+h),(tx+d+w,ty+d,tx+d+w+d,ty+d+h),
+      (tx+d+w,ty,tx+d+w+w,ty+d),(tx+d,ty,tx+d+w,ty+d),
+      (tx+d,ty+d,tx+d+w,ty+d+h),(tx+d+w+d,ty+d,tx+2*d+2*w,ty+d+h))
+  return make_element({'from':lo,'to':hi,'faces':{f:{'texture':tex,'uv':[v/4 for v in bounds]} for f,bounds in zip(D,uv)},'shade':True},{},x,y,False)
+ return (1|8,(box([0,0,0],[16,8,16],0,28),box([0,8,0],[16,16,16],0,0))),False,False
+
+# Common mob heads: visible static canonical head texture region, approximate
+# mesh only. Player skins and piglin/dragon articulated heads remain held.
+heads={'skeleton_skull':'entity/skeleton/skeleton','wither_skeleton_skull':'entity/skeleton/wither_skeleton',
+       'creeper_head':'entity/creeper/creeper','zombie_head':'entity/zombie/zombie'}
+def static_head(block,props):
+ wall='_wall_' in block
+ tex=heads[block.replace('_wall_','_')]
+ raw=read('assets/minecraft/textures/'+tex+'.png');w,h=struct.unpack_from('>2I',raw,16)
+ if w!=64 or h not in (32,64):raise Unsupported('head texture bounds')
+ if wall:
+  facing=props.get('facing')
+  if facing not in ('north','east','south','west'):raise Unsupported('head facing')
+  y=('north','east','south','west').index(facing)*90;rot=None
+ else:
+  angle=int(props.get('rotation','-1'))
+  if not 0<=angle<16:raise Unsupported('head angle')
+  y=0;rot={'axis':'y','angle':180-angle*22.5,'origin':[8,4,8]}
+ # Source uses the familiar 8x8x8 head box unwrap, fixed normalized UV.
+ uv=((0,8,8,16),(16,8,24,16),(16,0,24,8),(8,0,16,8),(8,8,16,16),(24,8,32,16))
+ faces={f:{'texture':tex,'uv':[b[0]*16/w,b[1]*16/h,b[2]*16/w,b[3]*16/h]} for f,b in zip(D,uv)}
+ e={'from':[4,4,8] if wall else [4,0,4],'to':[12,12,16] if wall else [12,8,12],'faces':faces}
+ if rot:e['rotation']=rot
+ return (1|8,(make_element(e,{},0,y,False),)),False,False
+
 def resolve(block,props):
+ if block.replace('_wall_','_') in heads:return static_head(block,props)
+ if block=='shulker_box' or (block.endswith('_shulker_box') and block.removesuffix('_shulker_box') in banner_colors):return static_shulker(block,props)
 
  if block.removeprefix('waxed_') in chests:return static_chest(block,props)
  if block.endswith('_banner') and block.removesuffix('_wall_banner' if block.endswith('_wall_banner') else '_banner') in banner_colors:return static_banner(block,props)
@@ -337,7 +380,9 @@ def resolve(block,props):
    if 'when' not in part or condition(part['when'],props):
     v,b=pick(part['apply']);chosen.append(v);weighted|=b
  else:raise Unsupported('blockstate schema')
- if not chosen:raise Unsupported('empty multipart')
+ if not chosen:
+  if multi:return (16,()),False,True
+  raise Unsupported('empty multipart')
  elems=[]
  for v in chosen:
   x,y,z=v.get('x',0),v.get('y',0),v.get('z',0)
@@ -352,7 +397,7 @@ def resolve(block,props):
  opaque=cube and all(f[7]==0 for f in elems[0][2])
  return (1|2*opaque|4*cube,tuple(elems)),weighted,multi
 
-report=json.load(a.blocks.open());states={};materials=[(1,()),(0,())];ids={};reason=collections.Counter();weighted=multi=bound=0;city={};rotated=overhang=sheet_states=dynamic_approx=0
+report=json.load(a.blocks.open());states={};materials=[(1,()),(0,())];ids={};reason=collections.Counter();weighted=multi=bound=0;city={};rotated=overhang=sheet_states=dynamic_approx=invisible_models=0
 for name,block in report.items():
  base=rid(name)
  for state in block['states']:
@@ -364,7 +409,7 @@ for name,block in report.items():
    if mat not in ids:
     if len(materials)>=65535:raise Unsupported('material table full')
     ids[mat]=len(materials);materials.append(mat)
-   states[id]=ids[mat];bound+=1;weighted+=w;multi+=m;dynamic_approx+=bool(mat[0]&8)
+   states[id]=ids[mat];bound+=1;weighted+=w;multi+=m;dynamic_approx+=bool(mat[0]&8);invisible_models+=bool(mat[0]&16)
    rotated+=any(e[4] for e in mat[1]);sheet_states+=any(e[5] for e in mat[1]);overhang+=any(any(v<0 or v>256 for v in e[0]+e[1]) for e in mat[1])
    if base in ('mud_bricks','smooth_stone','brown_stained_glass','gray_concrete','sandstone','bricks','white_stained_glass','bookshelf','smooth_sandstone','tinted_glass'):city[base]=city.get(base,0)+1
   except (Unsupported,KeyError,ValueError,TypeError) as e:
@@ -384,8 +429,15 @@ with a.output.open('xb') as f:
    if transformed:
     for pts in transformed:f.write(struct.pack('<12h',*(tuple(v for q in pts for v in q) if pts else (0,)*12)))
  for t in tiles:f.write(t)
- print(json.dumps({'states':len(states),'bound':bound,'dynamic_approximation':dynamic_approx,'air':sum(v==1 for v in states.values()),'unknown':sum(v==0 for v in states.values()),'unique_materials':len(materials),'tiles':len(tiles),'animated_first_frames':animated,'weighted_representative':weighted,'multipart':multi,'rotated_quantized':rotated,'sheet_resampled_states':sheet_states,'sheet_tiles':len(sheet_tiles),'banner_tinted_tiles':len(banner_tints),'overhanging':overhang,'city':city,'unsupported':reason},sort_keys=True))
+ print(json.dumps({'states':len(states),'bound':bound,'dynamic_approximation':dynamic_approx,'invisible_model':invisible_models,'air':sum(v==1 for v in states.values()),'unknown':sum(v==0 for v in states.values()),'unique_materials':len(materials),'tiles':len(tiles),'animated_first_frames':animated,'weighted_representative':weighted,'multipart':multi,'rotated_quantized':rotated,'sheet_resampled_states':sheet_states,'sheet_tiles':len(sheet_tiles),'banner_tinted_tiles':len(banner_tints),'overhanging':overhang,'city':city,'unsupported':reason},sort_keys=True))
 
+
+if a.tile_map:
+ with a.tile_map.open('x') as f:
+  for path,(id,_) in sorted(tilemap.items(),key=lambda x:x[1][0]):
+   d=read('assets/minecraft/textures/'+path+'.png')
+   if struct.unpack('>II',d[16:24])!=(16,16):continue
+   f.write(f'{id} assets/minecraft/textures/{path}.png\n')
 
 if a.oracle:
  with a.oracle.open('xb') as f:
@@ -393,3 +445,23 @@ if a.oracle:
    d=read('assets/minecraft/textures/'+path+'.png')
    if struct.unpack('>II',d[16:24])!=(16,16):continue
    f.write(struct.pack('<II',id,len(d)));f.write(d)
+
+if a.fluid_animation:
+ # Exact still-fluid source animation schedules. Flowing sprites are 32px
+ # and require separate UV/model work; not silently substituted here.
+ data=bytearray(b'VFA1'+struct.pack('<IB',a.protocol,2))
+ for path in ('block/water_still','block/lava_still'):
+  id=tilemap[path][0];n,rgba=png(read('assets/minecraft/textures/'+path+'.png'))
+  meta=obj('assets/minecraft/textures/'+path+'.png.mcmeta')['animation']
+  if meta.get('interpolate',False):raise Unsupported('interpolated animation')
+  duration=meta.get('frametime',1);frames=meta.get('frames',list(range(n)))
+  if type(duration)!=int or not 1<=duration<=1200 or not 1<=len(frames)<=128:raise Unsupported('animation timing')
+  seq=[]
+  for frame in frames:
+   ix,dt=(frame,duration) if type(frame)==int else (frame['index'],frame.get('time',duration))
+   if type(ix)!=int or type(dt)!=int or not 0<=ix<n or not 1<=dt<=1200:raise Unsupported('animation entry')
+   seq.append((ix,dt))
+  data+=struct.pack('<IBB',id,n,len(seq))
+  for ix,dt in seq:data+=struct.pack('<BH',ix,dt)
+  data+=rgba
+ with a.fluid_animation.open('xb') as f:f.write(data)

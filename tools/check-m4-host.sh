@@ -21,7 +21,7 @@ $CXX $CXXFLAGS tests/visual_probe_test.cpp $GEO source/bench_worlds.cpp source/m
 build/host/visual_probe
 $CXX $CXXFLAGS tests/test_touch_keyboard.cpp source/gameplay.cpp source/gameplay_controls.cpp source/gameplay_ui.cpp -o build/host/touch_keyboard
 build/host/touch_keyboard
-$CXX $CXXFLAGS tests/protocol_updates_test.cpp source/wire.cpp source/mc_protocol.cpp -lz -pthread -o build/host/protocol_updates
+$CXX $CXXFLAGS tests/protocol_updates_test.cpp source/wire.cpp source/mc_protocol.cpp source/resource_pack_stack.cpp source/resource_pack_local.cpp -lz -pthread -o build/host/protocol_updates -lcrypto
 build/host/protocol_updates
 $CXX $CXXFLAGS tests/qa_csv_buffer_test.cpp -o build/host/qa_csv_buffer
 build/host/qa_csv_buffer

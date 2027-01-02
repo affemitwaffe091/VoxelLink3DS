@@ -1,0 +1,11 @@
+#include "gameplay_controls.hpp"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+using namespace mc;
+namespace {struct Sink{std::vector<GameplayEvent> events;};bool receive(void*c,const GameplayEvent&e){static_cast<Sink*>(c)->events.push_back(e);return true;}uint32_t durability(void*,uint32_t id){return id==997?432:0;}int equip(void*,uint32_t id){return id==997?6:-1;}BlockCell cell(void*,int32_t,int32_t y,int32_t){return y==0?BlockCell{1,true,true,true}:BlockCell{0,true,false,false};}}
+int main(){Gameplay g;Sink sink;g.set_emitter(receive,&sink);g.set_item_max_damage_query(durability);g.set_equipment_slot_query(equip);assert(g.spawn({.5,20,.5}));std::array<ItemStack,46> slots{};slots[6]={997,1,true};assert(g.open_container(0,0,46)&&g.container_snapshot(0,0,slots.data(),46,{}));WorldQuery w{nullptr,cell,nullptr};assert(g.update(.05,{},w)==1&&g.can_start_glide());
+ GameplayControls controls;ControlFrame input{};controls.update(g,w,.05,input);input.move.jump=true;controls.update(g,w,.05,input);unsigned requests=0;for(auto& e:sink.events)if(e.kind==EventKind::glide_start)++requests;assert(requests==1&&!g.player().gliding&&!g.can_start_glide());for(unsigned i=0;i<4;++i)controls.update(g,w,.05,input);requests=0;for(auto& e:sink.events)if(e.kind==EventKind::glide_start)++requests;assert(requests==1);
+ MovementTuning t=g.movement_tuning();t.gliding_known=t.gliding=true;assert(g.set_movement_tuning(t));assert(g.update(.05,{},w)==1&&g.player().gliding&&std::abs(g.eye_y()-g.player().position.y-.4)<1e-6&&!g.can_start_glide());auto pos=g.player().position;for(int i=0;i<10;++i)assert(g.update(.05,{},w)==1);assert(g.player().position.z>pos.z&&g.player().position.y<pos.y);
+ t.gliding=false;assert(g.set_movement_tuning(t)&&g.update(.05,{},w)==1&&!g.player().gliding);assert(g.can_start_glide());ItemStack broken{997,1,false};broken.component_flags=4;broken.damage=431;assert(g.container_slot(0,1,6,broken)&&!g.can_start_glide());assert(g.container_slot(0,2,6,{997,1,true})&&g.can_start_glide());
+ assert(g.spawn({.5,1,.5})&&g.update(.05,{},w)==1&&!g.can_start_glide());std::puts("PASS explicit falling jump Elytra intent, actual server metadata only glide pose and bounded collision/landing; broken and grounded rejected");}

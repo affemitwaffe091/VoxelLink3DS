@@ -213,8 +213,9 @@ AuthReply MicrosoftIdentityTransport::exchange(const AuthRequest& request) {
     if(status!=200)return reply;
     if(start){
         auto secret=json.str("device_code"), code=json.str("user_code");
+        reply.uri=auth_verification_uri(json.str("verification_uri"));
         if(!printable_secret(secret)||code.empty()||code.size()>=reply.user_code.size()||
-           json.str("verification_uri")!=AuthPrompt::verification_uri)return reply;
+           reply.uri==AuthVerificationUri::invalid)return reply;
         reply.expires_in_s=json.number("expires_in");reply.interval_s=json.number("interval");
         if(!reply.expires_in_s||!reply.interval_s)return reply;
         std::memcpy(device_secret_.data(),secret.data(),secret.size());device_length_=secret.size();

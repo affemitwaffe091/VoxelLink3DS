@@ -13,6 +13,9 @@ using SectionBiomes=Section;
 struct SectionLightSnapshot {SectionPos pos{};std::vector<uint16_t> cells;SectionBiomes biomes{};bool has_biomes=false;
     bool valid()const{return cells.size()==18u*18u*18u;}};
 float face_light(const SectionLightSnapshot&,int x,int y,int z,int axis,int dir);
+// Fraction of daytime face brightness attributable to sky rather than block
+// light. 0..256; unknown and block-lit faces remain unchanged at night.
+uint16_t face_sky_loss(const SectionLightSnapshot&,int x,int y,int z,int axis,int dir);
 // Single owner; mutable store never accessed by worker. Snapshots immutable.
 class WorldLighting {
     struct Plane {int8_t uniform=-1;std::vector<uint8_t> bytes;}; // -1 unknown or nonuniform

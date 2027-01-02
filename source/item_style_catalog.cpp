@@ -1,0 +1,16 @@
+#include "item_style_catalog.hpp"
+#include <algorithm>
+#include <cstring>
+#include <utility>
+namespace mc { namespace {
+uint32_t le(const uint8_t* v,unsigned n){uint32_t r=0;for(unsigned i=0;i<n;++i)r|=uint32_t(v[i])<<(8*i);return r;}
+bool selector_ok(std::string_view s){if(s.empty())return true;auto n=s.find(':');if(n==s.npos||n==0||n+1>=s.size()||s.find(':',n+1)!=s.npos)return false;for(char c:s)if(!(c>='a'&&c<='z')&&!(c>='0'&&c<='9')&&c!='_'&&c!='-'&&c!='.'&&c!=':'&&c!='/')return false;return s.find("..") == s.npos&&s.find("//")==s.npos;}
+void composite(ModTexturePixels& d,const ModTexturePixels& s,uint32_t rgb){for(unsigned n=0;n<1024;n+=4){unsigned sa=s[n+3],da=d[n+3],oa=sa+(da*(255-sa)+127)/255;for(unsigned c=0;c<3;++c){unsigned color=(unsigned(s[n+c])*((rgb>>(16-8*c))&255)+127)/255;d[n+c]=oa?uint8_t(std::min(255u,(color*sa+(unsigned(d[n+c])*da*(255-sa)+127)/255+oa/2)/oa)):0;}d[n+3]=uint8_t(oa);}}
+}
+bool ItemStyleCatalog::load(std::istream& in,uint32_t protocol){uint8_t h[12];if(protocol!=779||!in.read(reinterpret_cast<char*>(h),12)||std::memcmp(h,"VIT1",4)||le(h+4,4)!=protocol)return false;unsigned count=le(h+8,2),tiles=le(h+10,2);if(!count||count>512||!tiles||tiles>512)return false;std::vector<Row> rows;rows.reserve(count);
+ for(unsigned i=0;i<count;++i){uint8_t b[10];if(!in.read(reinterpret_cast<char*>(b),10))return false;Row r;r.item=le(b,4);unsigned len=b[4],tint=b[5],n=b[6];r.rgb=le(b+7,3);if(!r.item||r.item>=1686||len>96||tint>2||!n||n>4)return false;r.tint=ItemStyleTint(tint);r.selector.resize(len);if(len&&!in.read(r.selector.data(),len))return false;if(!selector_ok(r.selector)||(!rows.empty()&&(r.item<rows.back().item||(r.item==rows.back().item&&r.selector<=rows.back().selector))))return false;for(unsigned j=0;j<n;++j){uint8_t q[2];if(!in.read(reinterpret_cast<char*>(q),2)||le(q,2)>=tiles)return false;r.layers.push_back(uint16_t(le(q,2)));}rows.push_back(std::move(r));}
+ std::vector<ModTexturePixels> images(tiles);for(auto& image:images)if(!in.read(reinterpret_cast<char*>(image.data()),image.size()))return false;if(in.peek()!=std::char_traits<char>::eof())return false;rows_.swap(rows);tiles_.swap(images);return true;}
+bool ItemStyleCatalog::has(uint32_t item,std::string_view selector)const{auto p=std::lower_bound(rows_.begin(),rows_.end(),std::make_pair(item,selector),[](const Row& a,const auto& b){return a.item<b.first||(a.item==b.first&&a.selector<b.second);});return p!=rows_.end()&&p->item==item&&p->selector==selector;}
+bool ItemStyleCatalog::covers(const ItemStyleCatalog& baseline)const{for(const auto& row:baseline.rows_)if(!has(row.item,row.selector))return false;return true;}
+bool ItemStyleCatalog::render(uint32_t item,std::string_view selector,ItemStyleTint observed,uint32_t rgb,ModTexturePixels& out)const{auto p=std::lower_bound(rows_.begin(),rows_.end(),std::make_pair(item,selector),[](const Row& a,const auto& b){return a.item<b.first||(a.item==b.first&&a.selector<b.second);});if(p==rows_.end()||p->item!=item||p->selector!=selector||(observed!=ItemStyleTint::none&&(observed!=p->tint||rgb>0xffffff)))return false;ModTexturePixels v{};uint32_t first=observed==ItemStyleTint::none?p->rgb:rgb;for(unsigned i=0;i<p->layers.size();++i)composite(v,tiles_[p->layers[i]],i?0xffffff:first);out=v;return true;}
+}

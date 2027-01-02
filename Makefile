@@ -6,13 +6,16 @@ PORTLIBS ?= $(DEVKITPRO)/portlibs/3ds
 ARM := $(DEVKITARM)/bin/arm-none-eabi-
 TOOLS := $(DEVKITPRO)/tools/bin
 NAME := voxellink3ds
+# Keep TMD monotonic despite local makerom dropping nonzero minor bits.
+# Revision 80 begins major 5 / minor 0 / micro 0 (5120); next 5121..5135.
+TITLE_VERSION := 5129
 OUT := build/obj
-OBJ := $(patsubst source/%.cpp,$(OUT)/%.o,$(wildcard source/*.cpp)) $(OUT)/vshader.o $(OUT)/atlas_shader.o $(OUT)/compact_shader.o $(OUT)/paired_color_shader.o $(OUT)/paired_position_shader.o $(OUT)/aligned_short_shader.o $(OUT)/aligned_precise_shader.o
+OBJ := $(patsubst source/%.cpp,$(OUT)/%.o,$(wildcard source/*.cpp)) $(OUT)/vshader.o $(OUT)/atlas_shader.o $(OUT)/compact_shader.o $(OUT)/paired_color_shader.o $(OUT)/paired_position_shader.o $(OUT)/aligned_short_shader.o $(OUT)/aligned_precise_shader.o $(OUT)/reviewed_ca.o
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 WARN := -Wall -Wextra
-CPPFLAGS := -Iinclude -I$(OUT) -I$(CTRULIB)/include -I$(PORTLIBS)/include -D__3DS__
+CPPFLAGS := -Iinclude -I$(OUT) -I$(CTRULIB)/include -I$(PORTLIBS)/include -D__3DS__ -DVOXELLINK_MC_AUTH -DVOXELLINK_MS_CLIENT_ID=\"af2c223b-4dd8-447d-8808-d4eef57e6938\" -DVOXELLINK_AUTH_TRUST_MBEDTLS -DVOXELLINK_TRANSPORT_CRYPTO -DCURL_STATICLIB
 CXXFLAGS := $(ARCH) $(WARN) -g -O2 -mword-relocations -ffunction-sections -fdata-sections -std=gnu++17 -fno-rtti -fno-exceptions
-LIBS := -L$(CTRULIB)/lib -L$(PORTLIBS)/lib -lcitro3d -lz -lctru -lm
+LIBS := -L$(CTRULIB)/lib -L$(PORTLIBS)/lib -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lvorbisidec -logg -lminizip -ljansson -llua5.1 -lz -lctru -lm
 MAKEROM ?= makerom
 BANNERTOOL ?= bannertool
 .PHONY: all cia host-test clean
@@ -61,14 +64,21 @@ $(OUT)/aligned_precise_shader.S $(OUT)/aligned_precise_shader_shbin.h &: $(OUT)/
 	cd $(OUT) && $(TOOLS)/bin2s -a 4 -H aligned_precise_shader_shbin.h aligned_precise_shader.shbin > aligned_precise_shader.S
 $(OUT)/aligned_precise_shader.o: $(OUT)/aligned_precise_shader.S
 	$(ARM)gcc $(ARCH) -c $< -o $@
+$(OUT)/reviewed_ca.S $(OUT)/reviewed_ca_pem.h &: third_party/trust/reviewed_ca.pem | $(OUT)
+	cp $< $(OUT)/reviewed_ca.pem
+	cd $(OUT) && $(TOOLS)/bin2s -a 4 -H reviewed_ca_pem.h reviewed_ca.pem > reviewed_ca.S
+$(OUT)/reviewed_ca.o: $(OUT)/reviewed_ca.S
+	$(ARM)gcc $(ARCH) -c $< -o $@
+$(OUT)/auth_trust.o: $(OUT)/reviewed_ca_pem.h
 $(OUT)/shared_atlas_pica.o: $(OUT)/compact_shader_shbin.h $(OUT)/atlas_shader_shbin.h $(OUT)/paired_color_shader_shbin.h $(OUT)/paired_position_shader_shbin.h $(OUT)/aligned_short_shader_shbin.h $(OUT)/aligned_precise_shader_shbin.h
-$(OUT)/main.o: CXXFLAGS += -fstack-usage -Werror=stack-usage=16384
+$(OUT)/main.o: CXXFLAGS += -fstack-usage -Werror=stack-usage=12288
 $(OUT)/main.o: $(OUT)/vshader_shbin.h
 $(OUT)/pica_atlas.o: $(OUT)/atlas_shader_shbin.h
+$(OUT)/dynamic_textured_batch.o: $(OUT)/atlas_shader_shbin.h
 $(OUT)/%.o: source/%.cpp | $(OUT)
 	$(ARM)g++ $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(NAME).elf: $(OBJ)
-	$(ARM)g++ -specs=3dsx.specs -g $(ARCH) -Wl,-Map,build/$(NAME).map -Wl,--gc-sections $(OBJ) $(LIBS) -o $@
+	$(ARM)g++ -specs=3dsx.specs -g $(ARCH) -Wl,-Map,build/$(NAME).map -Wl,--gc-sections -Wl,--wrap=time $(OBJ) $(LIBS) -o $@
 $(NAME).smdh: packaging/icon.png Makefile
 	$(TOOLS)/smdhtool --create "VoxelLink3DS" "Independent N3DS voxel client" "VoxelLink3DS contributors" $< $@
 $(NAME).3dsx: $(NAME).elf $(NAME).smdh
@@ -80,8 +90,8 @@ build/$(NAME).cxi: $(NAME).elf $(NAME).smdh build/$(NAME).bnr packaging/app.rsf 
 	python3 tools/check-ordinary-abi.py $(NAME).elf packaging/app.rsf
 	$(MAKEROM) -f ncch -elf $(NAME).elf -rsf packaging/app.rsf -icon $(NAME).smdh -banner build/$(NAME).bnr -o $@
 $(NAME).cia: build/$(NAME).cxi tools/verify-cia.py
-	$(MAKEROM) -f cia -ver 1028 -content $<:0:0x2 -o $@
-	python3 tools/verify-cia.py $@
+	$(MAKEROM) -f cia -ver $(TITLE_VERSION) -content $<:0:0x2 -o $@
+	python3 tools/verify-cia.py $@ $(TITLE_VERSION)
 cia: $(NAME).cia $(NAME).3dsx
 host-test:
 	tools/check-host.sh

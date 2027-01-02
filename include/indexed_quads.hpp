@@ -1,5 +1,6 @@
 #pragma once
 #include "compact_atlas.hpp"
+#include "gameplay.hpp"
 #include <array>
 namespace mc {
 // The CPU mesher emits six corners per quad. Preserve triangle winding and
@@ -25,6 +26,11 @@ struct AlignedShortVertex {std::int16_t x,y,z,pad;std::uint8_t r,g,b,a;std::int1
 static_assert(sizeof(AlignedShortVertex)==16&&offsetof(AlignedShortVertex,r)==8&&offsetof(AlignedShortVertex,u)==12,"aligned mixed vertex ABI");
 bool aligned_short_vertex(CompactVertex,AlignedShortVertex&) noexcept;
 bool precise_aligned_short_vertex(CompactVertex,AlignedShortVertex&) noexcept;
+// Exact aligned quad positions already resident on the owner's CPU-visible
+// linear allocation. Sort translucent quads only; preserve winding and every
+// vertex. Input points to the transparent base, not the opaque prefix.
+bool sort_precise_quad_indices(const AlignedShortVertex*,std::size_t quad_count,Vec3 direction,
+                               uint16_t* out,std::size_t count);
 // CPU source remains six-corner mesh; GPU allocation is four float verts.
 constexpr std::size_t indexed_float_bytes(std::size_t source_vertices) noexcept{
  return source_vertices/6*4*sizeof(TexturedVertex);
